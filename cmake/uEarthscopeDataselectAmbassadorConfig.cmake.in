@@ -15,6 +15,7 @@ include(CMakeFindDependencyMacro)
 
 find_dependency(gRPC CONFIG)
 find_dependency(spdlog)
+find_dependency(libmseed)
 
 @PACKAGE_INIT@
 

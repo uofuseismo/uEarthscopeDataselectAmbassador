@@ -89,6 +89,10 @@ public:
     /// @result The parameters to append to the service.earthscope.org/fdsnws/dataselect/1/query[auth]? base URL 
     [[nodiscard]] std::string toString() const;
 
+    /// @brief Constructs from a message.
+    /// @note This is only defined for UEarthscopeDataselectAmbassador::V1::StreamRequest
+    template<typename T> void fromMessage(const T &message);
+
     /// @brief Destructor.
     ~Request();
     /// @brief Copy assignment.

@@ -12,10 +12,19 @@
 #include <spdlog/logger.h>
 #include <spdlog/sinks/stdout_color_sinks.h> //NOLINT
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
+#include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/version.hpp"
 #include "grpcServer/parseCommandLineOptions.hpp"
 #include "grpcServer/programOptions.hpp"
+#include "grpcServer/dataService.hpp"
+#include "utilities/logger.hpp"
+
+class Server
+{
+public:
+
+};
 
 
 int main(int argc, char *argv[])
@@ -71,6 +80,25 @@ int main(int argc, char *argv[])
                overwrite);
     }
 
+    // Create the logger
+    auto logger
+        = UEarthscopeDataselectAmbassador::Logger::initialize(
+            programOptions);
+    if (logger == nullptr)
+    {
+        SPDLOG_LOGGER_CRITICAL(consoleLogger,
+                               "Failed to create application logger");
+        return EXIT_FAILURE;
+    }
+
+    // Create the client
+    auto earthscopeClient
+        = std::make_shared<EarthscopeClient>
+          (
+              programOptions.earthscopeClientOptions,
+              curlGlobal,
+              logger
+          );
 
     return EXIT_SUCCESS;
 }

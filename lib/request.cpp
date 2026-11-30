@@ -18,6 +18,8 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "formatUtilities.hpp"
+#include <uEarthscopeDataselectAmbassadorAPI/v1/stream_identifier.pb.h>
+#include <uEarthscopeDataselectAmbassadorAPI/v1/stream_request.pb.h>
 
 using namespace UEarthscopeDataselectAmbassador;
 
@@ -357,6 +359,28 @@ Request::Request(const std::string &query)
         throw std::invalid_argument("start and end are required");
     }
     request.setStartAndEndTime(std::pair {*startTime, *endTime});
+    *this = std::move(request);
+}
+
+/// Construct from message
+template<>
+void Request::fromMessage(
+    const UEarthscopeDataselectAmbassadorAPI::V1::StreamRequest &streamRequest)
+{
+    Request request;
+    if (!streamRequest.has_stream_identifier())
+    {
+        throw std::invalid_argument("Stream identifier not set");
+    }
+    if (!streamRequest.has_start_time())
+    {
+        throw std::invalid_argument("Start time not set");
+    }
+    if (!streamRequest.has_end_time())
+    {
+        throw std::invalid_argument("End time not set");
+    }
+    
     *this = std::move(request);
 }
 

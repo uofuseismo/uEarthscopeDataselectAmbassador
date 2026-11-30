@@ -100,7 +100,10 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/earthscopeClientOptions.hpp
     include/${PROJECT_NAME}/grpc/requestIdentifierInterceptor.hpp
     include/${PROJECT_NAME}/grpc/serverOptions.hpp
+    include/${PROJECT_NAME}/grpc/toRequestIdentifier.hpp
     include/${PROJECT_NAME}/metricsSingleton.hpp
+    include/${PROJECT_NAME}/miniseed/packet.hpp
+    include/${PROJECT_NAME}/miniseed/selection.hpp
     include/${PROJECT_NAME}/noDataCache.hpp
     include/${PROJECT_NAME}/noDataCacheOptions.hpp
     include/${PROJECT_NAME}/rateLimiter.hpp
@@ -113,8 +116,10 @@ set(LIBRARY_SRC
     lib/earthscopeClientOptions.cpp
     lib/grpc/requestIdentifierInterceptor.cpp
     lib/grpc/serverOptions.cpp
+    lib/grpc/toRequestIdentifier.cpp
     lib/metricsSingleton.cpp
-    lib/miniseed.cpp
+    lib/miniseed/packet.cpp
+    lib/miniseed/selection.cpp
     lib/noDataCache.cpp
     lib/noDataCacheOptions.cpp
     lib/rateLimiter.cpp
@@ -151,6 +156,7 @@ target_include_directories(libuEarthscopeDataselectAmbassador
                           )
 target_link_libraries(libuEarthscopeDataselectAmbassador
                       PUBLIC gRPC::grpc++
+                             mseed::mseed
                              spdlog::spdlog_header_only
                       PRIVATE Boost::headers
                               Boost::program_options
@@ -158,7 +164,6 @@ target_link_libraries(libuEarthscopeDataselectAmbassador
                               CURL::libcurl
                               gRPC::grpc
                               protobuf::libprotobuf
-                              mseed::mseed
                               Threads::Threads)
 target_sources(libuEarthscopeDataselectAmbassador
                PUBLIC FILE_SET
@@ -226,7 +231,8 @@ else()
 endif()
 
 add_executable(uEarthscopeDataselectGRPCAmbassador
-               src/grpcServer/main.cpp)
+               src/grpcServer/main.cpp
+               src/grpcServer/dataService.cpp)
 set_target_properties(uEarthscopeDataselectGRPCAmbassador PROPERTIES
                       CXX_STANDARD 23
                       CXX_STANDARD_REQUIRED YES 

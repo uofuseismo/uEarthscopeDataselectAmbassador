@@ -6,15 +6,6 @@
 namespace UEarthscopeDataselectAmbassador::MiniSEED
 {
 
-/// @brief Defines a record selection by NSCL.
-struct Selection
-{
-    std::string network;
-    std::string station;
-    std::string channel;
-    std::string locationCode;
-};
-
 /// @brief Defines a packet.
 struct Packet
 {
