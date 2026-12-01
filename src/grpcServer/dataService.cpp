@@ -18,6 +18,7 @@
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/toRequestIdentifier.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/requestIdentifierInterceptor.hpp"
+#include "uEarthscopeDataselectAmbassador/miniseed/packet.hpp"
 #include "uEarthscopeDataselectAmbassador/miniseed/selection.hpp"
 #include <uEarthscopeDataselectAmbassadorAPI/v1/get_streams_request.pb.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/get_streams_response.pb.h>
@@ -136,7 +137,17 @@ grpc::ServerWriteReactor
                     for (const auto &selection : selections)
                     {
                         // Extract the desired packets from the payload
-
+                        try
+                        {
+                            auto packets = UEarthscopeDataselectAmbassador::MiniSEED::Packet::extract(earthscopeResponse->payload, selection); 
+                        }
+                        catch (const std::exception &e)
+                        {
+                            SPDLOG_LOGGER_WARN(
+                               mLogger,
+                               "Failed to catch error {} when processing {}",
+                               e.what(), requestIdentifier); 
+                        } 
                     }
                 }
             }

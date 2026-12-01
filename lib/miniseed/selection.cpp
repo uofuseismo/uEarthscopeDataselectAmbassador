@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <libmseed.h>
 #include <google/protobuf/util/time_util.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/stream_identifier.pb.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/stream_request.pb.h>
@@ -61,23 +63,33 @@ enum class CodeType : std::uint8_t
     }
     else if (type == ::CodeType::Channel)
     {
-        return 8;
+        return 3;
     }
     else if (type == ::CodeType::Location)
     {
-        return 2;
+        return 8;
     }
     return 0;
 }  
 
-[[nodiscard]] constexpr bool isAllowedNSC(const char c) noexcept
+[[nodiscard]] constexpr bool isAllowedNetwork(const char c) noexcept
 {
-    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+[[nodiscard]] constexpr bool isAllowedStation(const char c) noexcept
+{
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+}
+
+[[nodiscard]] constexpr bool isAllowedChannel(const char c) noexcept
+{
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
 [[nodiscard]] constexpr bool isAllowedLocation(const char c) noexcept
 {
-    return (c >= '0' && c <= '9') || c == '-';
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
 }
 
 std::string normalize(const std::string &item,
@@ -90,13 +102,18 @@ std::string normalize(const std::string &item,
         result.push_back(
             static_cast<char> (std::toupper(static_cast<unsigned char> (c))));
     }   
-    // Blank location codes are spelled "--" in FDSN queries
+    // Blank location codes are spelled "  " in miniseed SID generation
     if (type == ::CodeType::Location &&
         std::ranges::all_of(result, [](const char c){return c == ' ';}))
     {
-        return "--";
+        return "  ";
     }
-    if (type == ::CodeType::Location && result == "--"){return result;}
+    if (type == ::CodeType::Location &&
+        (result == "--" ||
+         std::ranges::all_of(result, [](const char c){return c == ' ';})))
+    {
+        return "  ";
+    }
     if (result.empty())
     {   
         throw std::invalid_argument(
@@ -108,19 +125,43 @@ std::string normalize(const std::string &item,
             std::format("{} code exceeds {} characters",
                         ::toName(type), ::toMaxLength(type)));
     }
-    if (type == ::CodeType::Location)
+    if (type == ::CodeType::Network)
+    {
+        if (!std::ranges::all_of(result, ::isAllowedNetwork))
+        {
+            throw std::invalid_argument("Network may only contain A-Z, 0-9");
+        }
+    }
+    else if (type == ::CodeType::Station)
+    {
+        if (!std::ranges::all_of(result, ::isAllowedStation))
+        {
+            throw std::invalid_argument("Station may only contain A-Z, 0-9, -");
+        }
+    }   
+    else if (type == ::CodeType::Channel)
+    {
+        if (!std::ranges::all_of(result, ::isAllowedChannel))
+        {
+            throw std::invalid_argument("Channel may only contain A-Z, 0-9");
+        }
+        if (result.size() != 3)
+        {
+            throw std::invalid_argument("Channel code must be length 3");
+        }
+    }   
+    else if (type == ::CodeType::Location)
     {
         if (!std::ranges::all_of(result, ::isAllowedLocation))
         {   
             throw std::invalid_argument(
-                "Location code may only contain 0-9 or -");
+                "Location code may only contain A-Z, 0-9, or -");
         }
     }
-    if (!std::ranges::all_of(result, ::isAllowedNSC))
+    else
     {
-        throw std::invalid_argument(
-            std::format("{} may only contain A-Z, 0-9 or _", ::toName(type)));
-    } 
+        throw std::runtime_error("Unhandled code");
+    }
     return result;
 }
 
@@ -134,7 +175,7 @@ public:
     std::string mChannel;
     std::string mLocationCode;
     std::optional<std::pair<std::chrono::nanoseconds, std::chrono::nanoseconds>>
-        mStartAndEndTime;
+        mStartAndEndTime{std::nullopt};
 };
 
 /// Constructor
@@ -189,7 +230,15 @@ Selection::Selection
     }
     else
     {
-        setLocationCode("--");
+        setLocationCode("");
+    }
+    if (!request.has_start_time())
+    {
+        throw std::invalid_argument("Start time not set");
+    }
+    if (!request.has_end_time())
+    {
+        throw std::invalid_argument("End time not set");
     }
     using google::protobuf::util::TimeUtil;
     auto startTimeNS = TimeUtil::TimestampToNanoseconds(request.start_time());
@@ -284,7 +333,7 @@ std::string Selection::getLocationCode() const
 {
     if (!hasLocationCode())
     {
-        throw std::runtime_error("Location codee not set");
+        throw std::runtime_error("Location code not set");
     }   
     return pImpl->mLocationCode;
 }
@@ -313,6 +362,33 @@ std::optional< std::pair<std::chrono::nanoseconds, std::chrono::nanoseconds> >
 Selection::getStartAndEndTime() const noexcept
 {
     return pImpl->mStartAndEndTime; 
+}
+
+std::string Selection::toSourceIdentifier() const
+{
+
+    auto network      = getNetwork();
+    auto station      = getStation();
+    auto channel      = getChannel();
+    auto locationCode = getLocationCode();
+    constexpr uint16_t nslc2sidFlags{0};
+    std::array<char, LM_SIDLEN> sid;
+    std::fill(sid.begin(), sid.end(), '\0');
+    auto resultLength
+        = ms_nslc2sid(sid.data(), sid.size(),
+                      nslc2sidFlags,
+                      network.data(),
+                      station.data(),
+                      locationCode.data(),
+                      channel.data());
+    if (resultLength < 0)
+    {   
+        throw std::runtime_error("Failed to generate SID");
+    }   
+    std::string result;
+    result.resize(resultLength);
+    std::copy(sid.begin(), sid.begin() + resultLength, result.data());
+    return result;
 }
 
 /// Destructor

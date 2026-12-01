@@ -1,15 +1,23 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <tuple>
 #include <utility>
+#include <vector>
 #include <google/protobuf/util/time_util.h>
 #include <libmseed.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/packet.pb.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/data_type.pb.h>
 #include "uEarthscopeDataselectAmbassador/miniseed/packet.hpp"
+#include "uEarthscopeDataselectAmbassador/miniseed/selection.hpp"
 
 using namespace UEarthscopeDataselectAmbassador::MiniSEED;
 
@@ -41,36 +49,29 @@ toDataType(const Packet::DataType dataType)
 
 template<typename T>
 std::string
-pack(const T *data, const int nSamples, const bool swapBytes)
+pack(const T *data, const int nSamples)
 {
-    constexpr auto dataTypeSize = sizeof(T);
     std::string result;
     if (nSamples < 1){return result;}
-    result.resize(dataTypeSize*nSamples);
-    union CharacterValueUnion
-    {   
-        unsigned char cArray[dataTypeSize];
-        T value;
-    };  
-    CharacterValueUnion cvUnion;
-    if (!swapBytes)
-    {   
-        for (int i = 0; i < nSamples; ++i)
-        {
-            cvUnion.value = data[i];
-            std::copy(cvUnion.cArray, cvUnion.cArray + dataTypeSize,
-                      result.data() + dataTypeSize*i);
-        }
-    }   
+    const auto nBytes = static_cast<size_t> (nSamples)*sizeof(T);
+    result.resize(nBytes);
+    if (std::endian::native == std::endian::little)
+    {
+        std::memcpy(result.data(), data, nBytes);
+    }
     else
-    {   
+    {
+        static_assert(std::is_arithmetic_v<T>);
+        using Bits = std::conditional_t<sizeof(T) == 4,
+                                        std::uint32_t,
+                                        std::uint64_t>;
+        static_assert(sizeof(Bits) == sizeof(T));
         for (int i = 0; i < nSamples; ++i)
         {
-            cvUnion.value = data[i];
-            std::reverse_copy(cvUnion.cArray, cvUnion.cArray + dataTypeSize,
-                              result.data() + dataTypeSize*i);
+            const auto swapped = std::byteswap(std::bit_cast<Bits>(data[i]));
+            std::memcpy(result.data() + i*sizeof(T), &swapped, sizeof(T));
         }
-    }   
+    }
     return result;
 }
 
@@ -90,11 +91,7 @@ public:
 Packet::Packet(const MS3Record &miniSEEDRecord) :
     pImpl(std::make_unique<PacketImpl> ())
 {
-    const bool swapBytes
-    {   
-        std::endian::native == std::endian::little ? false : true
-    };
-    const auto nSamples = static_cast<int> (miniSEEDRecord.samplecnt);
+    const auto nSamples = static_cast<int> (miniSEEDRecord.numsamples);
     pImpl->mStartTime = std::chrono::nanoseconds {miniSEEDRecord.starttime};
     pImpl->mSamplingRate = miniSEEDRecord.samprate;
     pImpl->mSamples = nSamples;
@@ -102,22 +99,22 @@ Packet::Packet(const MS3Record &miniSEEDRecord) :
     {   
         pImpl->mDataType = Packet::DataType::Int32;
         const auto data
-            = reinterpret_cast<const int *> (miniSEEDRecord.datasamples);
-        pImpl->mData = ::pack(data, nSamples, swapBytes);
+            = reinterpret_cast<const int32_t *> (miniSEEDRecord.datasamples);
+        pImpl->mData = ::pack(data, nSamples);
     }   
     else if (miniSEEDRecord.sampletype == 'f')
     {   
         pImpl->mDataType = Packet::DataType::Float32;
         const auto data
             = reinterpret_cast<const float *> (miniSEEDRecord.datasamples);
-        pImpl->mData = ::pack(data, nSamples, swapBytes);
+        pImpl->mData = ::pack(data, nSamples);
     }   
     else if (miniSEEDRecord.sampletype == 'd')
     {   
         pImpl->mDataType = Packet::DataType::Float64;
         const auto data
             = reinterpret_cast<const double *> (miniSEEDRecord.datasamples);
-        pImpl->mData = ::pack(data, nSamples, swapBytes);
+        pImpl->mData = ::pack(data, nSamples);
     }   
     else if (miniSEEDRecord.sampletype == 't')
     {   
@@ -130,7 +127,7 @@ Packet::Packet(const MS3Record &miniSEEDRecord) :
     else
     {
         throw std::runtime_error("Unhandled packet type "
-                               + std::to_string(miniSEEDRecord.sampletype));
+                               + std::string{miniSEEDRecord.sampletype});
     }
 }
 
@@ -165,6 +162,23 @@ Packet &Packet::operator=(Packet &&packet) noexcept
 /// Destructor
 Packet::~Packet() = default;
 
+/// Start time
+std::chrono::nanoseconds Packet::startTime() const noexcept
+{
+    return pImpl->mStartTime;
+}
+
+/// Sampling rate
+double Packet::samplingRate() const noexcept
+{
+    return pImpl->mSamplingRate;
+}
+
+/// Data type
+Packet::DataType Packet::dataType() const noexcept
+{
+    return pImpl->mDataType;
+}
 
 template<>  
 UEarthscopeDataselectAmbassadorAPI::V1::Packet 
@@ -182,7 +196,6 @@ Packet::moveToMessage()
     return result;
 }
 
-
 template<>  
 UEarthscopeDataselectAmbassadorAPI::V1::Packet 
 Packet::toMessage() const
@@ -199,4 +212,137 @@ Packet::toMessage() const
     return result;
 }
 
+std::expected<Packet::Extraction, Packet::ExtractError>
+Packet::extract(const std::string &payload,
+                const Selection &selection)
+{
+    if (payload.empty())
+    {
+        return std::unexpected(ExtractError::NoData);
+    }
+    std::vector<Packet> packets;
+
+    std::string sid;
+    try
+    {
+        sid = selection.toSourceIdentifier();
+    }
+    catch (...)
+    {
+        return std::unexpected(ExtractError::InvalidSelection);
+    }
+
+    // Prepare the selections
+    nstime_t startTime{NSTUNSET};
+    nstime_t endTime{NSTUNSET};
+    auto startAndEndTime = selection.getStartAndEndTime();
+    if (startAndEndTime)
+    {
+        startTime = static_cast<nstime_t> (startAndEndTime->first.count());
+        endTime = static_cast<nstime_t> (startAndEndTime->second.count());
+    }
+    constexpr uint8_t publicationVersion{0}; // Any
+    struct SelectionsDeleter
+    {
+        void operator()(MS3Selections *selections) const noexcept
+        {
+            ms3_freeselections(selections);
+        }
+    };
+    using SelectionsPointer = std::unique_ptr<MS3Selections, SelectionsDeleter>;
+
+    MS3Selections *rawSelections{nullptr};
+    if (ms3_addselect(&rawSelections, sid.c_str(),
+                      startTime, endTime, publicationVersion) < 0)
+    {
+        ms3_freeselections(rawSelections);   // safe on nullptr
+        return std::unexpected(ExtractError::MiniSEEDError);
+    }
+    const SelectionsPointer selections{rawSelections};
+    rawSelections = nullptr; // the unique_ptr owns it now
+
+    // Prepare the miniseed record
+    struct RecordDeleter
+    {
+        void operator()(MS3Record *record) const noexcept
+        {
+            msr3_free(&record); // takes MS3Record**, so free a local copy
+        }
+    };
+    using RecordPointer = std::unique_ptr<MS3Record, RecordDeleter>;
+    RecordPointer miniSEEDRecord{msr3_init(nullptr)};
+    if (!miniSEEDRecord){return std::unexpected(ExtractError::MiniSEEDError);}
+
+    auto buffer = reinterpret_cast<const char *> (payload.data());
+    auto bufferLength = static_cast<uint64_t> (payload.size());
+    uint64_t offset{0};
+    bool payloadTruncated{false};
+    // Iterate through the consumed buffer
+    while (bufferLength - offset >= MINRECLEN)
+    {   
+        // Defer unpacking data
+        constexpr uint32_t parseFlags{MSF_ATENDOFFILE | MSF_VALIDATECRC};
+        constexpr int8_t verbose{0};
+        // Convert every packet in the buffer
+        MS3Record *rawRecord{miniSEEDRecord.get()};
+        auto parseValue
+            = msr3_parse_next(buffer, bufferLength, &offset,
+                              &rawRecord, parseFlags, verbose);
+        // Defensive: libmseed swapped the pointer
+        if (rawRecord != miniSEEDRecord.get())
+        {
+            // Old pointer has been freed or replaced by libmseed
+            std::ignore = miniSEEDRecord.release();
+            miniSEEDRecord.reset(rawRecord);
+        }
+        // Classify result
+        if (parseValue == 0)
+        {
+            // Is the selection we're looking for?
+            if (ms3_matchselect(selections.get(),
+                                miniSEEDRecord->sid,
+                                miniSEEDRecord->starttime,
+                                msr3_endtime(miniSEEDRecord.get()),
+                                miniSEEDRecord->pubversion,
+                                nullptr) != nullptr)
+            {
+                // Unpack it
+                if (msr3_unpack_data(miniSEEDRecord.get(), verbose) !=
+                                     miniSEEDRecord->samplecnt)
+                {
+                    return std::unexpected(ExtractError::MiniSEEDError);
+                }
+                try
+                {
+                    Packet packet{*miniSEEDRecord};
+                    packets.push_back(std::move(packet));
+                }
+                catch (...)
+                {
+                    return std::unexpected(ExtractError::InvalidPacket);
+                }
+            }
+            // Hit or miss move forward
+            offset = offset + miniSEEDRecord->reclen;
+        }
+        else if (parseValue > 0)
+        {
+            payloadTruncated = true;
+            break;
+        }
+        else //if (parsevalue < 0)
+        {
+            return std::unexpected(ExtractError::MiniSEEDError);
+        }
+    }
+    // Nothing found
+    if (packets.empty()){return std::unexpected(ExtractError::NoData);}
+    // Stable sort preserves the file order of records with equal start times 
+    std::stable_sort(packets.begin(), packets.end(),
+                     [](const auto &lhs, const auto &rhs)
+                     {
+                         return lhs.startTime() < rhs.startTime();
+                     });
+    return Packet::Extraction{std::move(packets), payloadTruncated};
+}
 

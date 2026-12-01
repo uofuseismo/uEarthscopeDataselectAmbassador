@@ -1,10 +1,14 @@
 #ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_MINISEED_SELECTION_HPP
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_MINISEED_SELECTION_HPP
 #include <chrono>
+#include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 namespace UEarthscopeDataselectAmbassador::MiniSEED
 {
 
+/// @class Selection selection.hpp
 /// @brief Defines a record selection by its network, station, channel,
 ///        and location code.
 /// @copyright Copyright Ben Baker (University of Utah) distributed under the
@@ -25,7 +29,7 @@ public:
     /// @brief Sets the network code - e.g., UU.
     void setNetwork(const std::string &network);
     /// @result The network code.
-    /// @throws std::invalid_argument if \c hasNetwork() is false.
+    /// @throws std::runtime_error if \c hasNetwork() is false.
     [[nodiscard]] std::string getNetwork() const;
     /// @result True indicates that the network was set.
     [[nodiscard]] bool hasNetwork() const noexcept;
@@ -33,7 +37,7 @@ public:
     /// @brief Sets the station name - e.g., CTU.
     void setStation(const std::string &station);
     /// @result The staiton name.
-    /// @throws std::invalid_argument if \c hasStation() is false.
+    /// @throws std::runtime_error if \c hasStation() is false.
     [[nodiscard]] std::string getStation() const;
     /// @result True indicates that the station was set.
     [[nodiscard]] bool hasStation() const noexcept;
@@ -41,15 +45,16 @@ public:
     /// @brief Sets the network code - e.g., EHZ.
     void setChannel(const std::string &channel);
     /// @result The channel code.
-    /// @throws std::invalid_argument if \c hasChannel() is false.
+    /// @throws std::runtime_error if \c hasChannel() is false.
     [[nodiscard]] std::string getChannel() const;
     /// @result True indicates that the channel was set.
     [[nodiscard]] bool hasChannel() const noexcept;
 
     /// @brief Sets the location code - e.g., 01.
+    /// @note This can be empty.
     void setLocationCode(const std::string &location);
     /// @result The location code.
-    /// @throws std::invalid_argument if \c hasLocationCode() is false.
+    /// @throws std::runtime_error if \c hasLocationCode() is false.
     [[nodiscard]] std::string getLocationCode() const;
     /// @result True indicates that the location code was set.
     [[nodiscard]] bool hasLocationCode() const noexcept;
@@ -62,6 +67,11 @@ public:
     [[nodiscard]] std::optional< std::pair<std::chrono::nanoseconds, std::chrono::nanoseconds> >
         getStartAndEndTime() const noexcept;
 
+    /// @result A source identifier for miniSEED.
+    /// @throws std::runtime_error if the network, station, channel, or location
+    ///         code is not set.
+    [[nodiscard]] std::string toSourceIdentifier() const;
+
     /// @brief Copy assignment.
     Selection& operator=(const Selection &selection);
     /// @brief Move assignment.
@@ -73,29 +83,5 @@ private:
     std::unique_ptr<SelectionImpl> pImpl;
 };
 
-/// @brief Defines a packet.
-struct Packet
-{
-    enum class DataType
-    {
-        Text,
-        Int32,
-        Float32,
-        Float64
-    };
-    std::vector<unsigned char> data;
-    std::chrono::nanoseconds startTime{0};
-    double samplingRate{0}; 
-    int nSamples{0};
-    DataType dataType{DataType::Int32};
-};
-
-/// @brief Extracts packets for a selectio from a miniSEED file.
-/// @param[in] payload      The payload received from the cURL request.
-/// @param[in] payloadSize  The size of the payload. 
-std::vector<Packet> extract(unsigned char *payload, const int payloadSize,
-                            const Selection &selection);
-
-                             
 }
 #endif

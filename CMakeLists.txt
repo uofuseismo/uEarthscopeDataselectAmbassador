@@ -280,6 +280,8 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
        testing/earthscopeClient.cpp
        testing/grpc/requestIdentifierInterceptor.cpp
        testing/grpc/serverOptions.cpp
+       testing/miniseed/packet.cpp
+       testing/miniseed/selection.cpp
        testing/noDataCache.cpp
        testing/rateLimiter.cpp
        testing/request.cpp)
@@ -297,7 +299,10 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
                                       ${CMAKE_CURRENT_BINARY_DIR}/include)
    target_link_libraries(unitTests
                          PRIVATE uEarthscopeDataselectAmbassador::libuEarthscopeDataselectAmbassador
+                                 mseed::mseed
                                  Catch2::Catch2WithMain)
+   target_compile_definitions(unitTests
+                              PRIVATE TESTING_DATA_DIRECTORY="${CMAKE_SOURCE_DIR}/testing/data")
    add_test(NAME unitTests
             COMMAND $<TARGET_FILE:unitTests>)
    #protobuf_generate(TARGET unitTests

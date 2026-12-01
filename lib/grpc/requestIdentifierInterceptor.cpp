@@ -91,7 +91,7 @@ void RequestIdentifierInterceptor::Intercept(
     if (methods->QueryInterceptionHookPoint(
         InterceptionHookPoints::PRE_SEND_INITIAL_METADATA))
     {
-         methods->GetSendInitialMetadata()->emplace("x-request-id", mIdentifier);
+        methods->GetSendInitialMetadata()->emplace("x-request-id", mIdentifier);
     }
     methods->Proceed();
 }

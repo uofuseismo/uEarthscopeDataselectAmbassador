@@ -1,11 +1,25 @@
 #ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_MINISEED_PACKET_HPP
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_MINISEED_PACKET_HPP
 #include <chrono>
+#include <expected>
+#include <memory>
+#include <string>
 #include <vector>
-#include <libmseed.h>
+//#include <libmseed.h>
+
+struct MS3Record;
 
 namespace UEarthscopeDataselectAmbassador::MiniSEED
 {
+ class Selection;
+}
+
+namespace UEarthscopeDataselectAmbassador::MiniSEED
+{
+/// @class Packet packet.hpp
+/// @brief An intermediate container for the data in a packet.
+/// @copyright Ben Baker (University of Utah) distributed under the
+///            MIT NO AI license.
 class Packet
 {
 public:
@@ -18,15 +32,36 @@ public:
         Float64
     };  
 
-    Packet() = delete;
+    enum class ExtractError
+    {
+        InvalidSelection, /*!< The selection is invalid. */
+        InvalidPayload,   /*!< The payload is null. */
+        InvalidPacket,    /*!< An error occurred when creating the packet. */
+        TruncatedRecord,  /*!< While unpacking the data there was a truncated
+                               record.  This likely indicates a problem in
+                               data transmission. */
+        MiniSEEDError,    /*!< MiniSEED error detected. */
+        NoData            /*!< No data matches the selection. */
+    };
+
+    struct Extraction
+    {
+        std::vector<Packet> packets;
+        bool payloadTruncated;
+    };
+public:
+    /// @brief Copy constructor.
     Packet(const Packet &packet);
+    /// @brief Move constructor.
     Packet(Packet &&packet) noexcept;
-    explicit Packet(const MS3Record &miniSEEDRecord);
 
-    Packet& operator=(const Packet &packet);
-    Packet& operator=(Packet &&packet) noexcept;
-    ~Packet();
-
+    /// @result The sampling rate in Hz.
+    [[nodiscard]] double samplingRate() const noexcept;
+    /// @result The start time in samples.
+    [[nodiscard]] std::chrono::nanoseconds startTime() const noexcept;
+    /// @result The data type.
+    [[nodiscard]] DataType dataType() const noexcept; 
+ 
     /// @result Converts this class to a message.
     /// @note This is implemented for UEarthscopeDataselectAmbassadorAPI::V1::Packet.
     template<typename T> 
@@ -37,7 +72,21 @@ public:
     template<typename T>
     [[nodiscard]] T moveToMessage();
 
+    /// @brief Extracts the packets corresponding to this selection.
+    [[nodiscard]] static auto extract(const std::string &payload,
+                                      const Selection &selection) -> std::expected<Extraction, ExtractError>;
 
+
+    /// @brief Destructor.
+    ~Packet();
+    /// @brief Copy assignment.
+    Packet& operator=(const Packet &packet);
+    /// @brief Move assignment.
+    Packet& operator=(Packet &&packet) noexcept;
+    Packet() = delete;
+protected:
+    /// @brief Construct from a miniseed record.
+    explicit Packet(const MS3Record &miniSEEDRecord);
 private:
     class PacketImpl;
     std::unique_ptr<PacketImpl> pImpl;
