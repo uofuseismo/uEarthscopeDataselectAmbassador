@@ -335,8 +335,17 @@ Packet::extract(const std::string &payload,
             return std::unexpected(ExtractError::MiniSEEDError);
         }
     }
+    // Indicative of a truncated record
+    if (offset < bufferLength){payloadTruncated = true;}
     // Nothing found
-    if (packets.empty()){return std::unexpected(ExtractError::NoData);}
+    if (packets.empty())
+    {
+        if (payloadTruncated)
+        {
+            return std::unexpected(ExtractError::TruncatedRecord);
+        }
+        return std::unexpected(ExtractError::NoData);
+    }
     // Stable sort preserves the file order of records with equal start times 
     std::stable_sort(packets.begin(), packets.end(),
                      [](const auto &lhs, const auto &rhs)

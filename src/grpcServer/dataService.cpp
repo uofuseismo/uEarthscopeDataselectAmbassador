@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <queue>
 #include <utility>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -63,9 +64,8 @@ grpc::ServerWriteReactor
                 return;
             }
             std::vector<Request> requests;
-            std::vector<MiniSEED::Selection> selections;
             requests.reserve(nRequests);
-            selections.reserve(nRequests);
+            mSelections.reserve(nRequests);
             for (const auto &grpcStreamRequest : request.requests())
             {
                   
@@ -76,7 +76,7 @@ grpc::ServerWriteReactor
                     requests.push_back(std::move(request));
 
                     MiniSEED::Selection selection{grpcStreamRequest};
-                    selections.push_back(std::move(selection)); 
+                    mSelections.push_back(std::move(selection)); 
                 }
                 catch (const std::invalid_argument &e)
                 {
@@ -132,6 +132,9 @@ grpc::ServerWriteReactor
             // Figure out what we got back
             if (earthscopeResponse.has_value())
             {
+                mEarthscopeResponse = std::move(earthscopeResponse.value());
+                nextWrite();
+/*
                 if (earthscopeResponse->status == 200)
                 {
                     for (const auto &selection : selections)
@@ -139,7 +142,53 @@ grpc::ServerWriteReactor
                         // Extract the desired packets from the payload
                         try
                         {
-                            auto packets = UEarthscopeDataselectAmbassador::MiniSEED::Packet::extract(earthscopeResponse->payload, selection); 
+                            auto extraction
+                               = MiniSEED::Packet::extract(
+                                    earthscopeResponse->payload, selection); 
+                            if (extraction.has_value())
+                            {
+
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::InvalidSelection)
+                            {
+
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::InvalidPayload)
+                            {
+
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::InvalidPacket)
+                            {
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::TruncatedRecord)
+                            {
+
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::MiniSEEDError)
+                            {
+                                SPDLOG_LOGGER_ERROR(mLogger,
+                                   "Failed to extract miniSEED data for {}",
+                                   requestIdentifier);
+                            }
+                            else if (extraction.error() ==
+                                     MiniSEED::Packet::ExtractError::NoData)
+                            {
+
+                            }
+                            else
+                            {
+                                SPDLOG_LOGGER_ERROR(mLogger,
+                                   "Unhandled extration error for {}",
+                                   requestIdentifier);
+                                Finish({grpc::StatusCode::INTERNAL,
+                                        "Server error - contact maintainer"});
+                                return;
+                            }
                         }
                         catch (const std::exception &e)
                         {
@@ -150,6 +199,11 @@ grpc::ServerWriteReactor
                         } 
                     }
                 }
+*/
+            }
+            else
+            {
+
             }
  
 
@@ -189,12 +243,43 @@ grpc::ServerWriteReactor
                                     "{} RPC canceled", mRouteName);
             }
         }
+
+        void nextWrite()
+        {
+            while (mNextSelectionIterator != mSelections.end())
+            {
+                const auto &selection = *mNextSelectionIterator;
+                mNextSelectionIterator++;
+                try
+                {
+                    auto extraction
+                        = MiniSEED::Packet::extract(
+                            mEarthscopeResponse.payload, selection); 
+                    if (extraction.has_value())
+                    {
+
+                    } 
+                }
+                catch (const std::exception &e)
+                {
+
+                }
+                //StartWrite( );
+                return;
+            }
+            // Didn't write anything, all is done.
+            Finish(grpc::Status::OK);
+        }
+
         std::shared_ptr<spdlog::logger> mLogger{nullptr};
         const std::string_view mRouteName{"GetStreams"};
         const std::chrono::time_point<std::chrono::steady_clock> mRPCStartTime
         {
             std::chrono::steady_clock::now()
         };
+        EarthscopeClient::Response mEarthscopeResponse;
+        std::vector<MiniSEED::Selection> mSelections;
+        std::vector<MiniSEED::Selection>::const_iterator mNextSelectionIterator;
         bool mSuccess{false};
     };
 

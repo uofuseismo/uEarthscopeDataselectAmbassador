@@ -47,7 +47,7 @@ public:
     struct Extraction
     {
         std::vector<Packet> packets;
-        bool payloadTruncated;
+        bool payloadTruncated{false};
     };
 public:
     /// @brief Copy constructor.
