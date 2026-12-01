@@ -28,6 +28,9 @@ message GetStreamsResponse {
      RETURN_CODE_INVALID_TIME_RANGE = 3;
      /// The provided stream identifier was invalid.
      RETURN_CODE_INVALID_STREAM_IDENTIFIER = 4; 
+     /// While unpacking the data for this stream it was found that its data
+     /// was truncated.  Re-requesting data for this stream may remedy this.
+     RETURN_CODE_INCOMPLETE_DATA = 5;
   }
   // The desired stream.  This will at least have a stream_identifier()
   // defined so as to identify streams that return no data.
