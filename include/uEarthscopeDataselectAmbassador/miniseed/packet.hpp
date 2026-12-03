@@ -57,8 +57,12 @@ public:
 
     /// @result The sampling rate in Hz.
     [[nodiscard]] double samplingRate() const noexcept;
-    /// @result The start time in samples.
+    /// @result The UTC time of the first sample in nanoseconds since
+    ///         the epoch (Jan 1 1970).
     [[nodiscard]] std::chrono::nanoseconds startTime() const noexcept;
+    /// @result The UTC time of the last sample in nanoseconds since
+    ///         the epoch (Jan 1 1970).
+    [[nodiscard]] std::chrono::nanoseconds endTime() const noexcept;
     /// @result The data type.
     [[nodiscard]] DataType dataType() const noexcept; 
  

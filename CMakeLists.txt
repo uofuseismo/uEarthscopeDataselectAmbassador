@@ -101,6 +101,7 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/grpc/requestIdentifierInterceptor.hpp
     include/${PROJECT_NAME}/grpc/serverOptions.hpp
     include/${PROJECT_NAME}/grpc/toRequestIdentifier.hpp
+    include/${PROJECT_NAME}/grpc/toResponses.hpp
     include/${PROJECT_NAME}/metricsSingleton.hpp
     include/${PROJECT_NAME}/miniseed/packet.hpp
     include/${PROJECT_NAME}/miniseed/selection.hpp
@@ -117,6 +118,7 @@ set(LIBRARY_SRC
     lib/grpc/requestIdentifierInterceptor.cpp
     lib/grpc/serverOptions.cpp
     lib/grpc/toRequestIdentifier.cpp
+    lib/grpc/toResponses.cpp
     lib/metricsSingleton.cpp
     lib/miniseed/packet.cpp
     lib/miniseed/selection.cpp

@@ -26,6 +26,7 @@ public:
     std::string mServerKey;
     std::optional<std::string> mClientCertificate{std::nullopt};
     std::optional<std::string> mAccessToken{std::nullopt};
+    int mMaximumStreamingResponseMessageSizeInBytes{4194304};
     int mMaximumRequestMessageSizeInBytes{65536};
     std::chrono::milliseconds mMaximumConnectionAge{std::chrono::seconds {180}};
     std::chrono::milliseconds mMaximumGracePeriod{std::chrono::seconds{2}};
@@ -282,6 +283,25 @@ int ServerOptions::getMaximumRequestIdentifierSizeInBytes() const noexcept
     return pImpl->mMaximumRequestIdentifierSize;
 }
 
+/// Max streaming message sizes
+void ServerOptions::setMaximumStreamingResponseMessageSizeInBytes(
+    int maxMessageSize)
+{
+    if (maxMessageSize < 131072 || maxMessageSize > 4194304)
+    {
+        throw std::invalid_argument(
+       "Max message streaming message size must be in range [131072, 4194304]");
+    }
+    pImpl->mMaximumStreamingResponseMessageSizeInBytes = maxMessageSize;
+}
+
+int 
+ServerOptions::getMaximumStreamingResponseMessageSizeInBytes() const noexcept
+{
+    return pImpl->mMaximumStreamingResponseMessageSizeInBytes;
+}
+
+
 namespace
 {
 template<typename T>
@@ -408,6 +428,13 @@ ServerOptions ServerOptions::fromInitializationFile(
                               options.getMaximumRequestIdentifierSizeInBytes());
     options.setMaximumRequestIdentifierSizeInBytes(
         maximumRequestIdentifierSize);
+
+    auto maximumStreamingResponseSize
+        = ::getOrDefault<int> (propertyTree,
+                       section + "maximumStreamingResponseMessageSizeInBytes",
+                       options.getMaximumStreamingResponseMessageSizeInBytes());
+    options.setMaximumStreamingResponseMessageSizeInBytes(
+        maximumStreamingResponseSize);
 
     int maxConnectionAgeMilliS{
        static_cast<int> (options.getMaximumConnectionAge().count())};

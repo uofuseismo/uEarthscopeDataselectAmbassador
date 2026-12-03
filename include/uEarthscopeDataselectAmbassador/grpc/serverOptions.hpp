@@ -107,6 +107,16 @@ public:
     /// @note By default this is 128.
     [[nodiscard]] int getMaximumRequestIdentifierSizeInBytes() const noexcept;
 
+    /// @brief The maximum streaming message size in bytes.  If it appears we
+    ///        will exceed this then the response stream will carry into a
+    ///        subsequent message.
+    /// @param[in] maxMessageSize  The max message size in bytes.
+    /// @throws std::invalid_argument if this is not in the range [131072, 4194304].
+    void setMaximumStreamingResponseMessageSizeInBytes(int maxMessageSize);
+    /// @result The max streaming response message size in bytes.
+    /// @note By default this is 4194304 bytes. 
+    [[nodiscard]] int getMaximumStreamingResponseMessageSizeInBytes() const noexcept;
+
     /// @brief Destructor
     ~ServerOptions();
     /// @brief Copy constructor.
