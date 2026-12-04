@@ -31,7 +31,8 @@ class aqmsDutyReviewBackendConan(ConanFile):
        self.requires("boost/1.91.0")
        self.requires("spdlog/1.17.0")
        self.requires("crowcpp-crow/1.3.3")
-       self.requires("openssl/3.6.5")
+       #self.requires("openssl/3.6.5")
+       self.requires("openssl/3.5.10")
        self.requires("libcurl/8.23.0")
 
    def build_requirements(self):
