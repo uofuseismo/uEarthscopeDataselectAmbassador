@@ -174,36 +174,47 @@ int64_t MetricsSingleton::getRateLimitedRequestsCount() const noexcept
     return mRateLimitedRequestsCounter.load(std::memory_order_relaxed);
 }
 
-/// Expired requests
-void MetricsSingleton::incrementExpiredRequests() noexcept
+/// Cancelled requests
+void MetricsSingleton::incrementNumberOfCancelledRequests() noexcept
 {
-    auto current
-        = mRateLimitedRequestsCounter.fetch_sub(1, std::memory_order_relaxed);
-    if (current < 0)
-    {
-        mRateLimitedRequestsCounter.store(0, std::memory_order_relaxed);
-    }   
+    mNumberOfCancelledRequests.fetch_add(1, std::memory_order_relaxed);
+}
+
+int64_t MetricsSingleton::getNumberOfCancelledRequests() const noexcept
+{
+    return mNumberOfCancelledRequests.load(std::memory_order_relaxed);
+}
+
+/// Expired requests
+void MetricsSingleton::incrementNumberOfExpiredRequests() noexcept
+{
+    mNumberOfExpiredRequests.fetch_add(1, std::memory_order_relaxed);
 }
 
 int64_t MetricsSingleton::getNumberOfExpiredRequests() const noexcept
 {
-    return mNumberOfQueuedRequests.load(std::memory_order_relaxed);
+    return mNumberOfExpiredRequests.load(std::memory_order_relaxed);
 }
 
 /// Number of queued requests
 void MetricsSingleton::incrementNumberOfQueuedRequests() noexcept
 {
-    mNumberOfExpiredRequests.fetch_add(1, std::memory_order_relaxed);
+    mNumberOfQueuedRequests.fetch_add(1, std::memory_order_relaxed);
 }
 
 void MetricsSingleton::decrementNumberOfQueuedRequests() noexcept
 {
-    mNumberOfExpiredRequests.fetch_add(1, std::memory_order_relaxed);
+    auto current
+        = mNumberOfQueuedRequests.fetch_sub(1, std::memory_order_relaxed);
+    if (current < 0)
+    {   
+        mNumberOfQueuedRequests.store(0, std::memory_order_relaxed);
+    }
 }
 
 int64_t MetricsSingleton::getNumberOfQueuedRequests() const noexcept
 {
-    return mNumberOfExpiredRequests.load(std::memory_order_relaxed);
+    return mNumberOfQueuedRequests.load(std::memory_order_relaxed);
 }
 
 /// Number of requests in flight
@@ -239,6 +250,7 @@ void MetricsSingleton::resetMetrics() noexcept
     mEarthscopeRetriesCounter.store(0);
     mRateLimitedRequestsCounter.store(0);
     m204CacheHitCounter.store(0);
+    mNumberOfCancelledRequests.store(0);
     mNumberOfExpiredRequests.store(0);
     mNumberOfQueuedRequests.store(0);
     mNumberOfRequestsInFlight.store(0);

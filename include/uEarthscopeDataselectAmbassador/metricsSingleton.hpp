@@ -77,8 +77,13 @@ public:
     /// @result The success counts for the utilized routes.
     [[nodiscard]] std::map<std::string, int64_t> getSuccessCounters() const;
 
+    /// @brief Increments the number of cancelled requests.
+    void incrementNumberOfCancelledRequests() noexcept;
+    /// @result The number of cancelled requests.
+    [[nodiscard]] int64_t getNumberOfCancelledRequests() const noexcept;
+
     /// @brief Increments the number of expired requests.
-    void incrementExpiredRequests() noexcept;
+    void incrementNumberOfExpiredRequests() noexcept;
     /// @result The number of expired requests.
     [[nodiscard]] int64_t getNumberOfExpiredRequests() const noexcept;
 
@@ -113,6 +118,7 @@ private:
     std::atomic<int64_t> mEarthscope204ResponseCounter{0};
     std::atomic<int64_t> mEarthscopeRequestsCounter{0};
     std::atomic<int64_t> mEarthscopeRetriesCounter{0};
+    std::atomic<int64_t> mNumberOfCancelledRequests{0};
     std::atomic<int64_t> mNumberOfExpiredRequests{0};
     std::atomic<int64_t> mNumberOfQueuedRequests{0};
     std::atomic<int64_t> mNumberOfRequestsInFlight{0};

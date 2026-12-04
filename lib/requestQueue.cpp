@@ -1,13 +1,12 @@
+#include <atomic>
 #include <chrono>
 #include <exception>
 #include <expected>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -88,10 +87,14 @@ public:
                  const std::chrono::milliseconds &waitDuration,
                  const std::function<void (RequestQueue::Result &&)> &onComplete)
     {
-        auto &metrics = Metrics::MetricsSingleton::getInstance();
         ::Job job{request, token, ::toDeadline(waitDuration), onComplete};
-        metrics.incrementNumberOfQueuedRequests();
-        return mBoundedQueue.tryPush(std::move(job));
+        if (mBoundedQueue.tryPush(std::move(job)))
+        {
+            auto &metrics = Metrics::MetricsSingleton::getInstance();
+            metrics.incrementNumberOfQueuedRequests();
+            return true;
+        }
+        return false;
     }
 
     [[nodiscard]] 
@@ -100,10 +103,43 @@ public:
                  const std::chrono::milliseconds &waitDuration,
                  const std::function<void (RequestQueue::Result &&)> &onComplete)
     {
-        auto &metrics = Metrics::MetricsSingleton::getInstance();
         ::Job job{request, token, ::toDeadline(waitDuration), onComplete};
-        metrics.incrementNumberOfQueuedRequests();
-        return mBoundedQueue.tryPush(std::move(job));
+        if (mBoundedQueue.tryPush(std::move(job)))
+        {
+            auto &metrics = Metrics::MetricsSingleton::getInstance();
+            metrics.incrementNumberOfQueuedRequests();
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] RequestQueue::Result fetch(const BulkRequest &request)
+    {
+        return mClient->post(request);
+    }
+ 
+    [[nodiscard]] RequestQueue::Result fetch(const Request &request)
+    {
+        return mClient->get(request);
+    }
+
+    // N.B. For every path a thread processing a job can go this function
+    // needs to be called.
+    void runCallback(::Job &job, RequestQueue::Result &&result) noexcept
+    {
+        try
+        {
+            job.onComplete(std::move(result));
+        }
+        catch (const std::exception &e)
+        {
+            SPDLOG_LOGGER_ERROR(mLogger,
+                                "Request callback threw {}", e.what());
+        }
+        catch (...)
+        {
+            SPDLOG_LOGGER_ERROR(mLogger, "Request callback threw");
+        }
     }
 
     // If a thread gets work - it pops the queue and processes
@@ -113,52 +149,56 @@ public:
         while (auto job = mBoundedQueue.waitAndPop())
         {
             metrics.decrementNumberOfQueuedRequests();
-            auto result
-                = std::visit([this, &token = job->token, &metrics]
-                             (const auto &request) -> RequestQueue::Result
+            // Cancelled 
+            if (job->token.stop_requested() || mShuttingDown.load())
             {
-                using T = std::decay_t<decltype(request)>;
-                if constexpr (std::is_same_v<T, BulkRequest>)
+                metrics.incrementNumberOfCancelledRequests();
+                SPDLOG_LOGGER_DEBUG(mLogger, "Cancelling job");
+                runCallback(*job, std::unexpected(Error::Cancelled));
+            }
+            // Expired
+            else if (std::chrono::steady_clock::now() > job->deadline)
+            {
+                metrics.incrementNumberOfExpiredRequests();
+                SPDLOG_LOGGER_WARN(mLogger, "Job expired");
+                runCallback(*job, std::unexpected(Error::Expired));
+            }
+            // Send and process the request
+            else
+            {
+                metrics.incrementNumberOfRequestsInFlight();
+                try
                 {
-                    try
-                    {
-                        metrics.incrementNumberOfRequestsInFlight();
-                        auto result = mClient->post(request);
-                        metrics.decrementNumberOfRequestsInFlight();
-                        return result;
-                    }
-                    catch (const std::exception &e)
-                    {
-                        SPDLOG_LOGGER_ERROR(mLogger,
-                                            "POST request failed because {}",
-                                            e.what());
-                        return std::unexpected(Error::RequestError);
-                    }
+                    // GET/POST data
+                    auto result = std::visit([this](const auto &request)
+                                             { return fetch(request); },
+                                              job->request);
+                    metrics.decrementNumberOfRequestsInFlight();
+                    // Process the result
+                    runCallback(*job, std::move(result));
                 }
-                else
+                catch (const std::exception &e)
                 {
-                    try
-                    {
-                        metrics.incrementNumberOfRequestsInFlight();
-                        auto result = mClient->get(request);
-                        metrics.decrementNumberOfRequestsInFlight();
-                        return result;
-                    }
-                    catch (const std::exception &e)
-                    {
-                        SPDLOG_LOGGER_ERROR(mLogger,
-                                            "GET request failed because {}",
-                                            e.what());
-                        return std::unexpected(Error::RequestError);
-                    }
+                    metrics.decrementNumberOfRequestsInFlight();
+                    SPDLOG_LOGGER_ERROR(mLogger,
+                                        "Request failed because {}",
+                                        e.what());
+                    runCallback(*job, std::unexpected(Error::RequestError));
                 }
-           },
-           job->request);
+                catch (...)
+                {
+                    metrics.decrementNumberOfRequestsInFlight();
+                    SPDLOG_LOGGER_ERROR(mLogger,
+                                       "Request failed");
+                    runCallback(*job, std::unexpected(Error::RequestError));
+                }
+            }
         }
     }
 
     void shutdown()
     {
+        mShuttingDown.store(true);
         mBoundedQueue.close();
         for (auto &worker : mWorkers)
         {
@@ -175,6 +215,7 @@ public:
     std::shared_ptr<EarthscopeClient> mClient;
     std::shared_ptr<spdlog::logger> mLogger;
     BoundedQueue<::Job> mBoundedQueue;
+    std::atomic<bool> mShuttingDown{false};
     // N.B. Destruction is reverse order of construction.  Want workers
     //      to join before the queue, client, and logger they used are
     //      destroyed.
@@ -234,6 +275,12 @@ bool RequestQueue::submit(const BulkRequest &request,
         throw std::invalid_argument("Request duration must be non-negative");
     }
     return pImpl->tryPush(request, token, duration, onComplete); 
+}
+
+/// Shutdown
+void RequestQueue::shutdown()
+{
+    pImpl->shutdown();
 }
 
 /// Destructor

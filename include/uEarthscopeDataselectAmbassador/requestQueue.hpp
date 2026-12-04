@@ -1,8 +1,12 @@
 #ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_REQUEST_QUEUE_HPP
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_REQUEST_QUEUE_HPP
+#include <chrono>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
+#include <variant>
 #include <spdlog/logger.h>
 #include <uEarthscopeDataselectAmbassador/earthscopeClient.hpp>
 namespace UEarthscopeDataselectAmbassador
@@ -37,9 +41,6 @@ public:
                  std::shared_ptr<EarthscopeClient> client,
                  std::shared_ptr<spdlog::logger> logger);
      
-    /// @brief Submits work to the queue.
-    //[[nodiscard]] std::optional<Lease> submit(BulkRequest &request,
-
     /// @brief Enqueues a GET request to Earthscope.
     /// @param[in] request     The GET request to submit to Earthscope.
     /// @param[in] stopToken   A mechanism to interrupt the GET request.  
