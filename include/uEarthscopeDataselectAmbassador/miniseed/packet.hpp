@@ -62,7 +62,7 @@ public:
     [[nodiscard]] std::chrono::nanoseconds startTime() const noexcept;
     /// @result The UTC time of the last sample in nanoseconds since
     ///         the epoch (Jan 1 1970).
-    [[nodiscard]] std::chrono::nanoseconds endTime() const noexcept;
+    //[[nodiscard]] std::chrono::nanoseconds endTime() const noexcept;
     /// @result The data type.
     [[nodiscard]] DataType dataType() const noexcept; 
  

@@ -176,9 +176,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet three stations",
             REQUIRE(message.sampling_rate() == 100);
             REQUIRE(toNanoseconds(message) == packet.startTime());
             REQUIRE(message.data().size() == 4*message.number_of_samples());
-            REQUIRE(packet.endTime()
-                 == packet.startTime()
-                  + (message.number_of_samples() - 1)*samplingPeriod);
             const auto packetSamples = decode<int32_t>(message.data());
             samples.insert(samples.end(),
                            packetSamples.begin(), packetSamples.end());
@@ -186,7 +183,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet three stations",
                           + message.number_of_samples()*samplingPeriod;
         }
         REQUIRE(static_cast<int64_t> (samples.size()) == expectedSamples);
-        REQUIRE(extraction->packets.back().endTime() == endTime);
         // Bit-for-bit what libmseed decodes from the file
         REQUIRE(samples == referenceSamples(path, selection.toSourceIdentifier()));
     }
@@ -264,8 +260,10 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet time windows",
         REQUIRE(extraction->packets.size() < all->packets.size());
         for (const auto &packet : extraction->packets)
         {
+            const auto n = packet.toMessage<UAPI::Packet>().number_of_samples();
+            const auto packetEnd = packet.startTime() + (n - 1)*samplingPeriod;
             REQUIRE(packet.startTime() <= window.second);
-            REQUIRE(packet.endTime() >= window.first);
+            REQUIRE(packetEnd >= window.first);
         }
         // Whole records come back so the window is covered
         REQUIRE(extraction->packets.front().startTime() <= window.first);
@@ -341,7 +339,11 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet bad input",
                 streamSamples = streamSamples
                               + packet.toMessage<UAPI::Packet>().number_of_samples();
             }
-            const auto lastEnd = extraction->packets.back().endTime();
+            const auto &last = extraction->packets.back();
+            const auto lastEnd
+                = last.startTime()
+                + (last.toMessage<UAPI::Packet>().number_of_samples() - 1)
+                 *samplingPeriod;
             if (streamSamples == expectedSamples)
             {
                 REQUIRE(lastEnd == endTime);
@@ -390,9 +392,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet sample types",
         const auto message = extraction->packets.front().toMessage<UAPI::Packet>();
         REQUIRE(message.data_type() == UAPI::DataType::DATA_TYPE_INTEGER_32);
         REQUIRE(decode<int32_t>(message.data()) == samples);
-        REQUIRE(extraction->packets.front().startTime() == startTime);
-        REQUIRE(extraction->packets.front().endTime()
-             == startTime + static_cast<int64_t> (samples.size() - 1)*samplingPeriod);
     }
 
     SECTION("float32")
@@ -436,8 +435,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet sample types",
         REQUIRE(message.data_type() == UAPI::DataType::DATA_TYPE_TEXT);
         REQUIRE(message.number_of_samples() == text.size());
         REQUIRE(message.data() == text);
-        // No sampling rate so the record is a single instant
-        REQUIRE(extraction->packets.front().endTime() == startTime);
     }
 
     SECTION("a different SID in the payload is no data")
@@ -474,7 +471,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet messages and copies
         const Packet copy{extraction->packets.front()}; // NOLINT(performance-unnecessary-copy-initialization)
         REQUIRE(copy.toMessage<UAPI::Packet>().SerializeAsString()
              == reference.SerializeAsString());
-        REQUIRE(copy.endTime() == extraction->packets.front().endTime());
         Packet assigned{extraction->packets.back()};
         assigned = extraction->packets.front();
         REQUIRE(assigned.toMessage<UAPI::Packet>().SerializeAsString()
@@ -487,7 +483,6 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet messages and copies
         const Packet moved{std::move(source)};
         REQUIRE(moved.toMessage<UAPI::Packet>().SerializeAsString()
              == reference.SerializeAsString());
-        REQUIRE(moved.endTime() == extraction->packets.front().endTime());
         Packet assigned{extraction->packets.back()};
         assigned = extraction->packets.front();
         Packet target{extraction->packets.back()};

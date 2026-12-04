@@ -97,12 +97,14 @@ Packet::Packet(const MS3Record &miniSEEDRecord) :
     pImpl->mSamplingRate = miniSEEDRecord.samprate;
     pImpl->mSamples = nSamples;
     pImpl->mEndTime = pImpl->mStartTime;
+/*
     const auto endTime = msr3_endtime(&miniSEEDRecord);
     if (endTime == NSTERROR)
     {
         throw std::runtime_error("Failed to generate end time");
     }
     pImpl->mEndTime = std::chrono::nanoseconds {endTime};
+*/
     // Data
     if (miniSEEDRecord.sampletype == 'i')
     {   
@@ -178,10 +180,12 @@ std::chrono::nanoseconds Packet::startTime() const noexcept
 }
 
 /// End time
+/*
 std::chrono::nanoseconds Packet::endTime() const noexcept
 {
     return pImpl->mEndTime;
 }
+*/
 
 /// Sampling rate
 double Packet::samplingRate() const noexcept

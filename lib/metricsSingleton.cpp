@@ -174,6 +174,59 @@ int64_t MetricsSingleton::getRateLimitedRequestsCount() const noexcept
     return mRateLimitedRequestsCounter.load(std::memory_order_relaxed);
 }
 
+/// Expired requests
+void MetricsSingleton::incrementExpiredRequests() noexcept
+{
+    auto current
+        = mRateLimitedRequestsCounter.fetch_sub(1, std::memory_order_relaxed);
+    if (current < 0)
+    {
+        mRateLimitedRequestsCounter.store(0, std::memory_order_relaxed);
+    }   
+}
+
+int64_t MetricsSingleton::getNumberOfExpiredRequests() const noexcept
+{
+    return mNumberOfQueuedRequests.load(std::memory_order_relaxed);
+}
+
+/// Number of queued requests
+void MetricsSingleton::incrementNumberOfQueuedRequests() noexcept
+{
+    mNumberOfExpiredRequests.fetch_add(1, std::memory_order_relaxed);
+}
+
+void MetricsSingleton::decrementNumberOfQueuedRequests() noexcept
+{
+    mNumberOfExpiredRequests.fetch_add(1, std::memory_order_relaxed);
+}
+
+int64_t MetricsSingleton::getNumberOfQueuedRequests() const noexcept
+{
+    return mNumberOfExpiredRequests.load(std::memory_order_relaxed);
+}
+
+/// Number of requests in flight
+void MetricsSingleton::incrementNumberOfRequestsInFlight() noexcept
+{
+    mNumberOfRequestsInFlight.fetch_add(1, std::memory_order_relaxed);
+}
+
+void MetricsSingleton::decrementNumberOfRequestsInFlight() noexcept
+{
+    auto current
+        = mNumberOfRequestsInFlight.fetch_sub(1, std::memory_order_relaxed);
+    if (current < 0)
+    {
+        mNumberOfRequestsInFlight.store(0, std::memory_order_relaxed);
+    }
+}
+
+int64_t MetricsSingleton::getNumberOfRequestsInFlight() const noexcept
+{
+    return mNumberOfRequestsInFlight.load(std::memory_order_relaxed);
+}
+
 
 /// Reset
 void MetricsSingleton::resetMetrics() noexcept
@@ -186,6 +239,9 @@ void MetricsSingleton::resetMetrics() noexcept
     mEarthscopeRetriesCounter.store(0);
     mRateLimitedRequestsCounter.store(0);
     m204CacheHitCounter.store(0);
+    mNumberOfExpiredRequests.store(0);
+    mNumberOfQueuedRequests.store(0);
+    mNumberOfRequestsInFlight.store(0);
     for (auto &counter : mServerErrorCounterMap)
     {
         counter.second = 0;

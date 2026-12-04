@@ -1,34 +1,30 @@
-#include <algorithm>
-#include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <expected>
 #include <stdexcept>
 #include <utility>
 #include <vector>
-#include <google/protobuf/util/time_util.h>
 #include "uEarthscopeDataselectAmbassador/grpc/toResponses.hpp"
 #include "uEarthscopeDataselectAmbassador/miniseed/packet.hpp"
 #include <uEarthscopeDataselectAmbassadorAPI/v1/get_streams_response.pb.h>
 #include <uEarthscopeDataselectAmbassadorAPI/v1/packet.pb.h>
-#include <uEarthscopeDataselectAmbassadorAPI/v1/stream_request.pb.h>
+#include <uEarthscopeDataselectAmbassadorAPI/v1/stream_identifier.pb.h>
 
 
 std::vector<UEarthscopeDataselectAmbassadorAPI::V1::GetStreamsResponse>
 UEarthscopeDataselectAmbassador::GRPC::toResponses(
     std::expected<MiniSEED::Packet::Extraction,
     MiniSEED::Packet::ExtractError> &&extraction,
-    const UEarthscopeDataselectAmbassadorAPI::V1::StreamRequest &request,
+    const UEarthscopeDataselectAmbassadorAPI::V1::StreamIdentifier &identifier,
     const size_t maximumMessageSize)
 {
     namespace UAPIV1 = UEarthscopeDataselectAmbassadorAPI::V1;
     namespace UMiniSEED = UEarthscopeDataselectAmbassador::MiniSEED;
     using UResponse = UAPIV1::GetStreamsResponse;
-    auto makeResponse = [&request](UResponse::ReturnCode code)
+    auto makeResponse = [&identifier](UResponse::ReturnCode code)
     {
          UResponse response;
          *response.mutable_stream()->mutable_stream_identifier()
-             = request.stream_identifier();
+             = identifier;
          response.set_return_code(code);
          return response;
     };
@@ -56,46 +52,38 @@ UEarthscopeDataselectAmbassador::GRPC::toResponses(
         }
     }
 
-    auto &packets = extraction->packets;
-    auto code = UResponse::RETURN_CODE_SUCCESS;
-    // Part of the repsonse was truncated - determine if it is relevant to
-    // this requested stream.
-    if (extraction->payloadTruncated)
-    {
-        const auto requestedEnd
-            = google::protobuf::util::TimeUtil
-                    ::TimestampToNanoseconds(request.end_time());
-        const auto lastEnd
-            = std::ranges::max(packets, {},
-                               &MiniSEED::Packet::endTime).endTime();
-        const auto rate = packets.back().samplingRate();
-        const std::chrono::nanoseconds period
-            {rate > 0 ? std::llround(1.e9/rate) : 0};
-        // Complete if the next sample would fall outside the window
-        if (lastEnd + period <= std::chrono::nanoseconds{requestedEnd})
-        {
-            code = UResponse::RETURN_CODE_INCOMPLETE_DATA;
-        }
-    }
-
-    // Build the (streaming) response
+    // Initialize the response with a stream
     std::vector<UResponse> responses;
-    responses.push_back(makeResponse(code));
-    const auto budget = maximumMessageSize - responses.back().ByteSizeLong();
-    size_t used{0};
-    for (auto &packet : packets)
+    responses.push_back(makeResponse(UResponse::RETURN_CODE_SUCCESS));
+    const auto headerSize = responses.back().ByteSizeLong();
+    if (maximumMessageSize <= headerSize)
     {
-        auto message = packet.moveToMessage<UAPIV1::Packet>();
-        const auto size = message.ByteSizeLong() + 16; // tag + length prefix
-        if (used > 0 && used + size > budget)
+        throw std::invalid_argument("Maximum message size is too small");
+    }
+    const auto budget = maximumMessageSize - headerSize;
+    size_t used{0};
+    for (auto &packet : extraction->packets)
+    {
+        auto packetMessage = packet.moveToMessage<UAPIV1::Packet>();
+        const auto size = packetMessage.ByteSizeLong() + 16; // tag + length prefix
+        // This should never happen - needs to map to a server error
+        if (size > budget)
+        {
+            throw std::runtime_error("Packet exceeds maximum message size");
+        }
+        // We've exceed the budget - tag the message as a continuation,
+        // reset our counter, and construct a new stream.
+        if (used + size > budget)
         {
             responses.back().set_expect_continuation(true);
-            responses.push_back(makeResponse(code));
+            responses.push_back(makeResponse(UResponse::RETURN_CODE_SUCCESS));
             used = 0;
         }
-        *responses.back().mutable_stream()->add_packets() = std::move(message);
+        // Append this packets to this stream
+        *responses.back().mutable_stream()->add_packets()
+            = std::move(packetMessage);
         used += size;
     }
-    packets.clear();
+    extraction->packets.clear();
     return responses;
 }

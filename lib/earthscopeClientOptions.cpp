@@ -249,7 +249,7 @@ std::string EarthscopeClientOptions::getEndpoint() const
 /// Destructor
 EarthscopeClientOptions::~EarthscopeClientOptions() = default;
 
-/// Create from options
+/// Create options from ini file
 EarthscopeClientOptions
 EarthscopeClientOptions::fromInitializationFile(
     const std::filesystem::path &iniFile,

@@ -50,6 +50,9 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions defaults",
     REQUIRE(options.getMaximumConnectionAgeGracePeriod()
          == std::chrono::seconds {2});
     REQUIRE(options.getMaximumRequestIdentifierSizeInBytes() == 128);
+    // The gRPC client's default receive limit
+    REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+         == 4*1024*1024);
 }
 
 TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions setters",
@@ -162,6 +165,24 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions setters",
                           std::invalid_argument);
         REQUIRE(options.getMaximumRequestIdentifierSizeInBytes() == 8192);
     }
+    SECTION("Maximum streaming response size is in [131072, 4194304]")
+    {
+        options.setMaximumStreamingResponseMessageSizeInBytes(131072);
+        REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+             == 131072);
+        options.setMaximumStreamingResponseMessageSizeInBytes(4194304);
+        REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+             == 4194304);
+        for (const int size : {131071, 4194305, 0, -1})
+        {
+            CAPTURE(size);
+            REQUIRE_THROWS_AS(
+                options.setMaximumStreamingResponseMessageSizeInBytes(size),
+                std::invalid_argument);
+        }
+        REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+             == 4194304);
+    }
 }
 
 TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions copy and move",
@@ -179,6 +200,7 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions copy and move",
     options.setMaximumConnectionAge(std::chrono::seconds {30});
     options.setMaximumConnectionAgeGracePeriod(std::chrono::milliseconds {500});
     options.setMaximumRequestIdentifierSizeInBytes(64);
+    options.setMaximumStreamingResponseMessageSizeInBytes(262144);
 
     auto check = [](const ServerOptions &copy)
     {
@@ -193,6 +215,8 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions copy and move",
         REQUIRE(copy.getMaximumConnectionAgeGracePeriod()
              == std::chrono::milliseconds {500});
         REQUIRE(copy.getMaximumRequestIdentifierSizeInBytes() == 64);
+        REQUIRE(copy.getMaximumStreamingResponseMessageSizeInBytes()
+             == 262144);
     };
 
     SECTION("Copy constructor")
@@ -252,6 +276,8 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions from ini",
              == defaults.getMaximumConnectionAgeGracePeriod());
         REQUIRE(options.getMaximumRequestIdentifierSizeInBytes()
              == defaults.getMaximumRequestIdentifierSizeInBytes());
+        REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+             == defaults.getMaximumStreamingResponseMessageSizeInBytes());
     }
     SECTION("Every plain setting is read")
     {
@@ -262,11 +288,14 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions from ini",
             "maximumRequestMessageSizeInBytes = 2048\n"
             "maximumConnectionAgeInMilliSeconds = 60000\n"
             "maximumConnectionAgeGracePeriodInMilliSeconds = 0\n"
-            "maximumRequestIdentifierSizeInBytes = 64\n");
+            "maximumRequestIdentifierSizeInBytes = 64\n"
+            "maximumStreamingResponseMessageSizeInBytes = 1048576\n");
         REQUIRE(options.getAddress() == "0.0.0.0:50051");
         REQUIRE(options.isReflectionEnabled());
         REQUIRE(options.getMaximumRequestMessageSizeInBytes() == 2048);
         REQUIRE(options.getMaximumRequestIdentifierSizeInBytes() == 64);
+        REQUIRE(options.getMaximumStreamingResponseMessageSizeInBytes()
+             == 1048576);
         REQUIRE(options.getMaximumConnectionAge() == std::chrono::minutes {1});
         REQUIRE(options.getMaximumConnectionAgeGracePeriod()
              == std::chrono::milliseconds {0});
@@ -298,7 +327,10 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::ServerOptions from ini",
                                  "maximumConnectionAgeGracePeriodInMilliSeconds = -1\n",
                                  "maximumRequestIdentifierSizeInBytes = 0\n",
                                  "maximumRequestIdentifierSizeInBytes = 8193\n",
-                                 "maximumRequestIdentifierSizeInBytes = long\n"})
+                                 "maximumRequestIdentifierSizeInBytes = long\n",
+                                 "maximumStreamingResponseMessageSizeInBytes = 65536\n",
+                                 "maximumStreamingResponseMessageSizeInBytes = 8388608\n",
+                                 "maximumStreamingResponseMessageSizeInBytes = huge\n"})
         {
             CAPTURE(line);
             REQUIRE_THROWS_AS(load(directory, line), std::invalid_argument);

@@ -108,7 +108,9 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/noDataCache.hpp
     include/${PROJECT_NAME}/noDataCacheOptions.hpp
     include/${PROJECT_NAME}/rateLimiter.hpp
-    include/${PROJECT_NAME}/request.hpp)
+    include/${PROJECT_NAME}/request.hpp
+    include/${PROJECT_NAME}/requestQueue.hpp
+    include/${PROJECT_NAME}/requestQueueOptions.hpp)
 
 set(LIBRARY_SRC
     lib/bulkRequest.cpp
@@ -126,6 +128,8 @@ set(LIBRARY_SRC
     lib/noDataCacheOptions.cpp
     lib/rateLimiter.cpp
     lib/request.cpp
+    lib/requestQueue.cpp
+    lib/requestQueueOptions.cpp
     lib/version.cpp)
 set(PROTO_SRC
     uEarthscopeDataselectAmbassadorAPI/v1/data_type.proto
@@ -282,6 +286,7 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
        testing/earthscopeClient.cpp
        testing/grpc/requestIdentifierInterceptor.cpp
        testing/grpc/serverOptions.cpp
+       testing/grpc/toResponses.cpp
        testing/miniseed/packet.cpp
        testing/miniseed/selection.cpp
        testing/noDataCache.cpp

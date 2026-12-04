@@ -72,10 +72,29 @@ public:
     /// @result The number of rate limited requests.
     [[nodiscard]] int64_t getRateLimitedRequestsCount() const noexcept;
 
-    ///  @brief Increments the 200 successes for this route.
+    /// @brief Increments the 200 successes for this route.
     void incrementSuccessCounter(const std::string &route);
     /// @result The success counts for the utilized routes.
     [[nodiscard]] std::map<std::string, int64_t> getSuccessCounters() const;
+
+    /// @brief Increments the number of expired requests.
+    void incrementExpiredRequests() noexcept;
+    /// @result The number of expired requests.
+    [[nodiscard]] int64_t getNumberOfExpiredRequests() const noexcept;
+
+    /// @brief Increments the number of requests in the request queue.
+    void incrementNumberOfQueuedRequests() noexcept;
+    /// @brief Decrements the number of requests in the request queue.
+    void decrementNumberOfQueuedRequests() noexcept;
+    /// @result The number of requests in the request queue.
+    [[nodiscard]] int64_t getNumberOfQueuedRequests() const noexcept;
+
+    /// @brief Increments the number of requests in flight to Earthscope.
+    void incrementNumberOfRequestsInFlight() noexcept;
+    /// @brief Decrements the number of requests in flight to Earthscope. 
+    void decrementNumberOfRequestsInFlight() noexcept; 
+    /// @result The number of requests in flight to Earthscope.
+    [[nodiscard]] int64_t getNumberOfRequestsInFlight() const noexcept;
 
     /// @brief Resets the counters an dutilization.  This is useful for unit tests.
     void resetMetrics() noexcept;
@@ -94,6 +113,9 @@ private:
     std::atomic<int64_t> mEarthscope204ResponseCounter{0};
     std::atomic<int64_t> mEarthscopeRequestsCounter{0};
     std::atomic<int64_t> mEarthscopeRetriesCounter{0};
+    std::atomic<int64_t> mNumberOfExpiredRequests{0};
+    std::atomic<int64_t> mNumberOfQueuedRequests{0};
+    std::atomic<int64_t> mNumberOfRequestsInFlight{0};
 };
 
 /// @brief Initializes the metrics singleton once and for all.  This is to be
