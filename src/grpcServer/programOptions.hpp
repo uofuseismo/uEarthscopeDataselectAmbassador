@@ -20,6 +20,7 @@ namespace
 {
 constexpr std::string_view APPLICATION_NAME{"uEarthscopeDataselectGRPCAmbassador"};
 constexpr int MAX_REQUESTS_PER_SECOND{50};
+constexpr int PRINT_SUMMARY_INTERVAL_MINUTES{15};
 
 struct ProgramOptions
 {
@@ -42,6 +43,12 @@ struct ProgramOptions
         if (applicationName.empty()){applicationName = APPLICATION_NAME;}
         verbosity
             = propertyTree.get<int> ("General.verbosity", verbosity);
+
+        auto printSummaryIntervalInMinutes
+            = propertyTree.get<int> ("General.printSummaryIntervalInMinutes",
+                                     PRINT_SUMMARY_INTERVAL_MINUTES);
+        printSummaryInterval
+            = std::chrono::minutes {printSummaryIntervalInMinutes};
 
         // Earthscope creds
         earthscopeClientOptions
@@ -139,6 +146,10 @@ struct ProgramOptions
         noDataCacheOptions;
     UEarthscopeDataselectAmbassador::GRPC::ServerOptions
         grpcServerOptions;
+    std::chrono::seconds printSummaryInterval
+    {   
+        std::chrono::minutes {PRINT_SUMMARY_INTERVAL_MINUTES}
+    };  
     std::string earthscopeUsername;
     std::string earthscopePassword;
     std::string earthscopeToken;

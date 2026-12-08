@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -43,12 +44,12 @@ class Process
 {
 public:
     Process(::ProgramOptions &&options,
+            const UEarthscopeDataselectAmbassador::CURLGlobal &curlGlobal,
             std::shared_ptr<spdlog::logger> logger) :
         mOptions(std::move(options)),
         mLogger(std::move(logger))
     {
         using namespace UEarthscopeDataselectAmbassador;
-        const CURLGlobal curlGlobal;
         mEarthscopeClient
             = std::make_shared<EarthscopeClient>
               (
@@ -75,6 +76,15 @@ public:
         {
             dataServiceOptions.setMaximumRequestsPerSecond(
                 mOptions.maximumRequestsPerSecond);
+        }
+        if (mOptions.grpcServerOptions.hasServerCertificate() &&
+            mOptions.grpcServerOptions.hasServerKey())
+        {
+            auto accessToken = mOptions.grpcServerOptions.getAccessToken();
+            if (accessToken != std::nullopt)
+            {
+                dataServiceOptions.setAccessToken(*accessToken);
+            }
         }
         auto dataService = std::make_unique<GRPC::DataService>
             (dataServiceOptions,
@@ -109,6 +119,7 @@ public:
     /// @brief Stop the application
     void stop()
     {
+        if (mAlreadyStopped.load()){return;}
         // Help my cleaning thread out
         if (mIsRunning)
         {
@@ -125,6 +136,7 @@ public:
         {
             if (futurePair.second.valid()){futurePair.second.get();}
         }
+        mAlreadyStopped.store(true);
     }
 
     /// @brief Checks for errors on the threads.
@@ -155,6 +167,19 @@ public:
         return isOkay;
     }
 
+    /// @brief Periodically prints a summary to a log file as another way
+    ///        to demonstrate this application is alive and doing what it is
+    ///        supposed to.
+    void printSummary()
+    {   
+        /// Summary 
+        if (mOptions.printSummaryInterval.count() <= 0){return;}
+        auto now = std::chrono::steady_clock::now();
+        if (now - mLastReport < mOptions.printSummaryInterval){return;}
+        mLastReport = now;
+    }
+
+
     void handleMainThread()
     {   
         SPDLOG_LOGGER_INFO(mLogger, "Main thread entering waiting loop");
@@ -176,7 +201,7 @@ public:
                 mStopRequested = true;
                 break;
             }
-            //printSummary();
+            printSummary();
             std::unique_lock<std::mutex> lock(mStopMutex);
             constexpr std::chrono::milliseconds pause{100};
             mStopCondition.wait_for(lock, pause,
@@ -222,10 +247,15 @@ public:
     std::unique_ptr<UEarthscopeDataselectAmbassador::GRPC::Server>
         mGRPCServer{nullptr};
     std::map<std::string, std::future<void>> mFuturesMap;
+    std::chrono::time_point<std::chrono::steady_clock> mLastReport
+    {
+        std::chrono::steady_clock::now()
+    };
     mutable std::mutex mStopMutex;
     std::condition_variable mStopCondition;
     std::atomic<bool> mKeepRunning{true};
     bool mStopRequested{false};
+    std::atomic<bool> mAlreadyStopped{false};
     bool mIsRunning{false};
 };
 
@@ -233,6 +263,7 @@ public:
 int main(int argc, char *argv[])
 {
     using namespace UEarthscopeDataselectAmbassador;
+    const CURLGlobal curlGlobal;
     Metrics::initializeMetricsSingleton();
     //NOLINTNEXTLINE(misc-include-cleaner)
     auto consoleLogger = spdlog::stdout_color_st("console");
@@ -312,31 +343,34 @@ int main(int argc, char *argv[])
     try
     {
         process = std::make_unique<::Process> (std::move(programOptions),
+                                               curlGlobal,
                                                logger); 
     }
     catch (const std::exception &e)
     {
-        UEarthscopeDataselectAmbassador::Metrics::cleanup(); 
-        UEarthscopeDataselectAmbassador::Logger::cleanup();
         SPDLOG_LOGGER_CRITICAL(logger,
                                "Failed to initialize server with {}",
                                e.what());
+        UEarthscopeDataselectAmbassador::Metrics::cleanup(); 
+        UEarthscopeDataselectAmbassador::Logger::cleanup();
         return EXIT_FAILURE;
     }
 
     try
     {
         process->start();
+        process.reset();
         UEarthscopeDataselectAmbassador::Metrics::cleanup(); 
         UEarthscopeDataselectAmbassador::Logger::cleanup();
     }
     catch (const std::exception &e)
     {
-        UEarthscopeDataselectAmbassador::Metrics::cleanup(); 
-        UEarthscopeDataselectAmbassador::Logger::cleanup();
         SPDLOG_LOGGER_CRITICAL(logger,
                                "Main processs detected critical error {}",
                                e.what());
+        process.reset();
+        UEarthscopeDataselectAmbassador::Metrics::cleanup(); 
+        UEarthscopeDataselectAmbassador::Logger::cleanup();
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;

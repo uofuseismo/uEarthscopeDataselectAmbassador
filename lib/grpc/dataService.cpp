@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <exception>
 #include <expected>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -212,7 +213,7 @@ grpc::ServerWriteReactor
             if (rateLimiter != nullptr)
             {
                 if (rateLimiter->rateExceeded())
-                { 
+                {
                     Finish({grpc::StatusCode::RESOURCE_EXHAUSTED,
                             "Rate limit exceeded - try again later"});
                     return;
@@ -224,6 +225,9 @@ grpc::ServerWriteReactor
             auto nRequests = static_cast<int> (request.requests_size());
             if (nRequests < 1)
             {
+                SPDLOG_LOGGER_DEBUG(mLogger,
+                                    "{} provided request with no streams",
+                                    mRequestIdentifier);
                 Finish({grpc::StatusCode::INVALID_ARGUMENT,
                         "Invalid request - no streams requested"});
                 return;
@@ -232,6 +236,7 @@ grpc::ServerWriteReactor
             requests.reserve(nRequests);
             mStreamIdentifiers.reserve(nRequests); 
             mSelections.reserve(nRequests);
+            int streamIndex{0};
             for (const auto &grpcStreamRequest : request.requests())
             {
                   
@@ -247,12 +252,12 @@ grpc::ServerWriteReactor
                 }
                 catch (const std::invalid_argument &e)
                 {
-                    SPDLOG_LOGGER_WARN(
-                        mLogger,
-                        "{} request is invalid because {}",
-                        mRequestIdentifier, e.what());
-                    Finish({grpc::StatusCode::INVALID_ARGUMENT,
-                            "Invalid request"});
+                    const auto reason
+                        = std::format("Stream {}: {}", streamIndex, e.what());
+                    SPDLOG_LOGGER_WARN(mLogger,
+                                       "{} request is invalid because {}",
+                                       mRequestIdentifier, reason);
+                    Finish({grpc::StatusCode::INVALID_ARGUMENT, reason});
                     return;
                 }
                 catch (const std::exception &e)
@@ -265,22 +270,21 @@ grpc::ServerWriteReactor
                             "Server error - contact maintainer"});
                     return;
                 }
-            }
-            if (requests.empty())
-            {
-                SPDLOG_LOGGER_WARN(
-                    mLogger,
-                   "{} request is invalid because no streams were valid",
-                   mRequestIdentifier);
-                Finish({grpc::StatusCode::INVALID_ARGUMENT,
-                        "Invalid request - no valid stream requests"});
-                return;
-            }
+                streamIndex++;
+            } // Loop
             // Package into a bulk request
             BulkRequest bulkRequest;
             try
             {
                 bulkRequest.setRequests(std::move(requests));
+            }
+            catch (const std::invalid_argument &e)
+            {
+                SPDLOG_LOGGER_WARN(mLogger,
+                                   "{} request is invalid because {}",
+                                   mRequestIdentifier, e.what());
+                Finish({grpc::StatusCode::INVALID_ARGUMENT, e.what()});
+                return;
             }
             catch (const std::exception &e)
             {
@@ -363,6 +367,15 @@ grpc::ServerWriteReactor
                     if (mSelectionIndex == mSelections.size())
                     {
                         mSuccess = true;
+                        SPDLOG_LOGGER_INFO(
+                            mLogger,
+                            "{} {} returned {} streams ({} without data) in {} messages, {} bytes, {} ms",
+                            mRouteName, mRequestIdentifier,
+                            mSelections.size(), mStreamsWithoutData,
+                            mMessagesWritten, mBytesWritten,
+                            std::chrono::duration_cast<std::chrono::milliseconds>
+                                (std::chrono::steady_clock::now()
+                                - mRPCStartTime).count());
                         Finish(grpc::Status::OK);
                         return;
                     }
@@ -384,8 +397,18 @@ grpc::ServerWriteReactor
                 {
                     throw std::runtime_error("No responses for this stream");
                 }
+                // Update counters then stream response
+                const auto &response = mPendingResponses[mPendingResponseIndex++];
+                if (response.return_code() !=
+                    UAPIV1::GetStreamsResponse::RETURN_CODE_SUCCESS)
+                {
+                    mStreamsWithoutData++;
+                }
+                mMessagesWritten++;
+                mBytesWritten += response.ByteSizeLong();
+                StartWrite(&response);
                 // Stream the responses 
-                StartWrite(&mPendingResponses[mPendingResponseIndex++]);
+                //StartWrite(&mPendingResponses[mPendingResponseIndex++]);
             }
             catch (const std::exception &e)
             {
@@ -463,6 +486,9 @@ grpc::ServerWriteReactor
         std::stop_source mStopSource;
         size_t mPendingResponseIndex{0};
         size_t mSelectionIndex{0};
+        size_t mMessagesWritten{0};
+        size_t mBytesWritten{0};
+        size_t mStreamsWithoutData{0};
         size_t mMaximumResponseMessageSize{4194304 - 65536};
         bool mSuccess{false};
     };

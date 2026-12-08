@@ -1,9 +1,10 @@
 #include <atomic>
+#include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -152,22 +153,32 @@ public:
                            "Registered {} services.  Bound gRPC server to {}",
                            mServicesMap.size(),
                            address);
+
+        { 
+        const std::scoped_lock lock{mStartStopMutex};
+        if (mStopRequested){return;}
         mServer = builder.BuildAndStart();
         if (mServer == nullptr)
         {
             throw std::runtime_error("Failed to start server");
         }
-        mServerStarted.store(true);
+        //mServerStarted.store(true);
+        }
         mServer->Wait();
-        mServerStarted.store(false);
+        //mServerStarted.store(false);
     }
 
 
     void stop()
     {
-        if (mServer && mServerStarted.exchange(false))
+        const std::scoped_lock lock{mStartStopMutex};
+        mStopRequested = true;
+        if (mServer != nullptr && !mAlreadyShutdown.exchange(true))
         {
             SPDLOG_LOGGER_INFO(mLogger, "Shutting down service");
+            mServer->Shutdown(std::chrono::system_clock::now()
+                            + std::chrono::seconds {1});
+/*
             constexpr int64_t timeOutSeconds{1};
             constexpr int64_t timeOutNanoSeconds{0};
             const gpr_timespec deadline // NOLINT
@@ -177,8 +188,8 @@ public:
                 GPR_TIMESPAN // NOLINT
             };
             mServer->Shutdown(deadline);
+*/
             SPDLOG_LOGGER_INFO(mLogger, "Service shut down");
-            mServer = nullptr;
         }
     }
 
@@ -196,7 +207,9 @@ public:
     std::shared_ptr<spdlog::logger> mLogger{nullptr};
     // After mServicesMap
     std::unique_ptr<grpc::Server> mServer{nullptr};
-    std::atomic<bool> mServerStarted{false};
+    std::mutex mStartStopMutex;
+    std::atomic<bool> mAlreadyShutdown{false};
+    bool mStopRequested{false};
     bool mInitialized{false};
 };
 

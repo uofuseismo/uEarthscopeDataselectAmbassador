@@ -2,6 +2,7 @@
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_GRPC_DATA_SERVICE_OPTIONS_HPP
 #include <memory>
 #include <optional>
+#include <string>
 namespace UEarthscopeDataselectAmbassador::GRPC
 {
 /// @class DataService dataService.hpp
@@ -33,6 +34,13 @@ public:
     void setMaximumRequestsPerSecond(int maxRequestsPerSecond);
     /// @result The maximum number of requests per second.
     [[nodiscard]] std::optional<int> getMaximumRequestsPerSecond() const noexcept;
+
+    /// @brief Sets the API access token.
+    void setAccessToken(const std::string &token);
+    /// @result The access token.
+    /// @note Access tokens can only be used by gRPC if the server
+    ///       certificate is set.
+    [[nodiscard]] std::optional<std::string> getAccessToken() const noexcept;
 
     /// @brief Destructor
     ~DataServiceOptions();

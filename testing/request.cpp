@@ -5,7 +5,9 @@
 #include <utility>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <google/protobuf/util/time_util.h>
 #include "uEarthscopeDataselectAmbassador/request.hpp"
+#include <uEarthscopeDataselectAmbassadorAPI/v1/stream_request.pb.h>
 
 using namespace UEarthscopeDataselectAmbassador;
 
@@ -488,4 +490,125 @@ TEST_CASE("UEarthscopeDataselectAmbassador::Request - parse time rejects",
     REQUIRE_THROWS_AS(
         Request {"start=" + start + "&end=2025-01-01T00:00:00"},
         std::invalid_argument);
+}
+
+namespace
+{
+UEarthscopeDataselectAmbassadorAPI::V1::StreamRequest
+    makeStreamRequest(const std::optional<std::string> &locationCode,
+                      const std::chrono::nanoseconds &start,
+                      const std::chrono::nanoseconds &end)
+{
+    using google::protobuf::util::TimeUtil;
+    UEarthscopeDataselectAmbassadorAPI::V1::StreamRequest streamRequest;
+    auto *identifier = streamRequest.mutable_stream_identifier();
+    identifier->set_network("IU");
+    identifier->set_station("ANMO");
+    identifier->set_channel("BHZ");
+    if (locationCode){identifier->set_location_code(*locationCode);}
+    *streamRequest.mutable_start_time()
+        = TimeUtil::NanosecondsToTimestamp(start.count());
+    *streamRequest.mutable_end_time()
+        = TimeUtil::NanosecondsToTimestamp(end.count());
+    return streamRequest;
+}
+
+constexpr std::chrono::nanoseconds JAN_01_2024_NS{JAN_01_2024};
+constexpr std::chrono::nanoseconds TEN_MINUTES_NS{TEN_MINUTES};
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::Request - fromMessage",
+          "[request][grpc]")
+{
+    Request request;
+
+    SECTION("All fields copied")
+    {
+        request.fromMessage(makeStreamRequest("00", JAN_01_2024_NS,
+                                              JAN_01_2024_NS + TEN_MINUTES_NS));
+        REQUIRE(request.getNetwork() == "IU");
+        REQUIRE(request.getStation() == "ANMO");
+        REQUIRE(request.getChannel() == "BHZ");
+        REQUIRE(request.getLocationCode() == "00");
+        REQUIRE(request.getStartAndEndTime()
+             == std::pair {JAN_01_2024, JAN_01_2024 + TEN_MINUTES});
+        REQUIRE(request.toString()
+             == EXPECTED_TIMES
+              + "&net=IU&sta=ANMO&cha=BHZ&loc=00&format=miniseed&nodata=204");
+    }
+
+    SECTION("Unset location is blank")
+    {
+        request.fromMessage(makeStreamRequest(std::nullopt, JAN_01_2024_NS,
+                                              JAN_01_2024_NS + TEN_MINUTES_NS));
+        REQUIRE(request.toString()
+             == EXPECTED_TIMES
+              + "&net=IU&sta=ANMO&cha=BHZ&loc=--&format=miniseed&nodata=204");
+    }
+
+    SECTION("Sub-second times truncate to microseconds")
+    {
+        const std::chrono::nanoseconds offset{123456789};
+        request.fromMessage(makeStreamRequest("00", JAN_01_2024_NS + offset,
+                                              JAN_01_2024_NS + TEN_MINUTES_NS));
+        REQUIRE(request.getStartAndEndTime().first
+             == JAN_01_2024 + std::chrono::microseconds {123456});
+    }
+
+    SECTION("Missing fields throw")
+    {
+        auto streamRequest
+            = makeStreamRequest("00", JAN_01_2024_NS,
+                                JAN_01_2024_NS + TEN_MINUTES_NS);
+        SECTION("Identifier")
+        {
+            streamRequest.clear_stream_identifier();
+            REQUIRE_THROWS_AS(request.fromMessage(streamRequest),
+                              std::invalid_argument);
+        }
+        SECTION("Start time")
+        {
+            streamRequest.clear_start_time();
+            REQUIRE_THROWS_AS(request.fromMessage(streamRequest),
+                              std::invalid_argument);
+        }
+        SECTION("End time")
+        {
+            streamRequest.clear_end_time();
+            REQUIRE_THROWS_AS(request.fromMessage(streamRequest),
+                              std::invalid_argument);
+        }
+    }
+
+    SECTION("End before start throws")
+    {
+        REQUIRE_THROWS_AS(
+            request.fromMessage(makeStreamRequest("00",
+                                                  JAN_01_2024_NS + TEN_MINUTES_NS,
+                                                  JAN_01_2024_NS)),
+            std::invalid_argument);
+    }
+
+    SECTION("Invalid station throws")
+    {
+        auto streamRequest
+            = makeStreamRequest("00", JAN_01_2024_NS,
+                                JAN_01_2024_NS + TEN_MINUTES_NS);
+        streamRequest.mutable_stream_identifier()->set_station("TOOLONG");
+        REQUIRE_THROWS_AS(request.fromMessage(streamRequest),
+                          std::invalid_argument);
+    }
+
+    SECTION("Failure leaves the request unchanged")
+    {
+        request.fromMessage(makeStreamRequest("00", JAN_01_2024_NS,
+                                              JAN_01_2024_NS + TEN_MINUTES_NS));
+        const auto before = request.toString();
+        auto streamRequest
+            = makeStreamRequest("10", JAN_01_2024_NS,
+                                JAN_01_2024_NS + TEN_MINUTES_NS);
+        streamRequest.clear_end_time();
+        REQUIRE_THROWS(request.fromMessage(streamRequest));
+        REQUIRE(request.toString() == before);
+    }
 }

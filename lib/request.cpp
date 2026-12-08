@@ -16,6 +16,7 @@
 #include <boost/url/params_view.hpp>
 #include <boost/url/parse_query.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <google/protobuf/util/time_util.h>
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "formatUtilities.hpp"
 #include <uEarthscopeDataselectAmbassadorAPI/v1/stream_identifier.pb.h>
@@ -380,7 +381,18 @@ void Request::fromMessage(
     {
         throw std::invalid_argument("End time not set");
     }
-    
+    const auto &identifier = streamRequest.stream_identifier();
+    request.setNetwork(identifier.network());
+    request.setStation(identifier.station());
+    request.setChannel(identifier.channel());
+    request.setLocationCode(identifier.has_location_code() ?
+                            identifier.location_code() : "");
+    using google::protobuf::util::TimeUtil;
+    request.setStartAndEndTime(
+        {std::chrono::microseconds
+         {TimeUtil::TimestampToMicroseconds(streamRequest.start_time())},
+         std::chrono::microseconds
+         {TimeUtil::TimestampToMicroseconds(streamRequest.end_time())}});
     *this = std::move(request);
 }
 
@@ -422,7 +434,7 @@ void Request::setStartAndEndTime(
 {
     if (startAndEndTime.second <= startAndEndTime.first)
     {
-        throw std::invalid_argument("Start time must be precede end time");
+        throw std::invalid_argument("Start time must precede end time");
     }
     pImpl->mStartAndEndTime = startAndEndTime;
     pImpl->mHasStartAndEndTime = true;

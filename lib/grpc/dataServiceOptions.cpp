@@ -1,6 +1,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include "uEarthscopeDataselectAmbassador/grpc/dataServiceOptions.hpp"
 
@@ -9,6 +10,7 @@ using namespace UEarthscopeDataselectAmbassador::GRPC;
 class DataServiceOptions::DataServiceOptionsImpl
 {
 public:
+    std::optional<std::string> mAccessToken{std::nullopt};
     int mMaximumStreamingResponseMessageSizeInBytes{4194304};
     std::optional<int> mMaximumRequestsPerSecond{std::nullopt};
 }; 
@@ -86,3 +88,16 @@ DataServiceOptions::getMaximumRequestsPerSecond() const noexcept
 {
     return pImpl->mMaximumRequestsPerSecond;
 }
+
+/// Access token
+void DataServiceOptions::setAccessToken(const std::string &token)
+{
+    if (token.empty()){throw std::invalid_argument("Token is empty");}
+    pImpl->mAccessToken = std::make_optional<std::string> (token);
+}
+
+std::optional<std::string> DataServiceOptions::getAccessToken() const noexcept
+{
+    return pImpl->mAccessToken;
+}
+
