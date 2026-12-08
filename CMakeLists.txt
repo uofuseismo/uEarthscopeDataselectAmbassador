@@ -101,6 +101,7 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/grpc/dataService.hpp
     include/${PROJECT_NAME}/grpc/dataServiceOptions.hpp
     include/${PROJECT_NAME}/grpc/requestIdentifierInterceptor.hpp
+    include/${PROJECT_NAME}/grpc/server.hpp
     include/${PROJECT_NAME}/grpc/serverOptions.hpp
     include/${PROJECT_NAME}/grpc/toRequestIdentifier.hpp
     include/${PROJECT_NAME}/grpc/toResponses.hpp
@@ -122,6 +123,7 @@ set(LIBRARY_SRC
     lib/grpc/dataService.cpp
     lib/grpc/dataServiceOptions.cpp
     lib/grpc/requestIdentifierInterceptor.cpp
+    lib/grpc/server.cpp
     lib/grpc/serverOptions.cpp
     lib/grpc/toRequestIdentifier.cpp
     lib/grpc/toResponses.cpp

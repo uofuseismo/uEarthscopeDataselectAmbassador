@@ -17,6 +17,7 @@
 #include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
 #include "uEarthscopeDataselectAmbassador/version.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/dataService.hpp"
+#include "uEarthscopeDataselectAmbassador/grpc/server.hpp"
 #include "grpcServer/parseCommandLineOptions.hpp"
 #include "grpcServer/programOptions.hpp"
 #include "utilities/logger.hpp"
