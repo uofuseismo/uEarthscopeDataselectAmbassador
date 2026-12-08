@@ -98,6 +98,8 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/curlGlobal.hpp
     include/${PROJECT_NAME}/earthscopeClient.hpp
     include/${PROJECT_NAME}/earthscopeClientOptions.hpp
+    include/${PROJECT_NAME}/grpc/dataService.hpp
+    include/${PROJECT_NAME}/grpc/dataServiceOptions.hpp
     include/${PROJECT_NAME}/grpc/requestIdentifierInterceptor.hpp
     include/${PROJECT_NAME}/grpc/serverOptions.hpp
     include/${PROJECT_NAME}/grpc/toRequestIdentifier.hpp
@@ -117,6 +119,8 @@ set(LIBRARY_SRC
     lib/curlGlobal.cpp
     lib/earthscopeClient.cpp
     lib/earthscopeClientOptions.cpp
+    lib/grpc/dataService.cpp
+    lib/grpc/dataServiceOptions.cpp
     lib/grpc/requestIdentifierInterceptor.cpp
     lib/grpc/serverOptions.cpp
     lib/grpc/toRequestIdentifier.cpp
@@ -237,8 +241,7 @@ else()
 endif()
 
 add_executable(uEarthscopeDataselectGRPCAmbassador
-               src/grpcServer/main.cpp
-               src/grpcServer/dataService.cpp)
+               src/grpcServer/main.cpp)
 set_target_properties(uEarthscopeDataselectGRPCAmbassador PROPERTIES
                       CXX_STANDARD 23
                       CXX_STANDARD_REQUIRED YES 

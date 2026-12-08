@@ -74,11 +74,18 @@ public:
         }
 
         const auto nWorkers = mOptions.getMaximumNumberOfRequestsInFlight();
+        if (nWorkers < 1)
+        {
+            throw std::invalid_argument(
+               "Number of reqs in flight must be positive");
+        }
         mWorkers.reserve(nWorkers);
         for (int i = 0; i < nWorkers; i++)
         {
             mWorkers.emplace_back([this]{ process(); });
         }
+
+        mInitialized = true;
     }
 
     [[nodiscard]] 
@@ -220,6 +227,7 @@ public:
     //      to join before the queue, client, and logger they used are
     //      destroyed.
     std::vector<std::jthread> mWorkers;
+    bool mInitialized{false};
 };
 
 /// Constructor
@@ -236,6 +244,7 @@ RequestQueue::RequestQueue
 }
 
 /// Submit requests
+/*
 bool RequestQueue::submit(const Request &request,
                           const std::stop_token &token,
                           const Callback &onComplete)
@@ -243,20 +252,29 @@ bool RequestQueue::submit(const Request &request,
     auto duration = pImpl->mOptions.getQueuedRequestExpiration();
     return submit(request, token, duration, onComplete);
 }
+*/
 
-bool RequestQueue::submit(const Request &request,
-                          const std::stop_token &token,
-                          const std::chrono::milliseconds &duration,
-                          const Callback &onComplete)
+bool RequestQueue::submit(
+    const Request &request,
+    const std::stop_token &token,
+    const std::optional<std::chrono::milliseconds> &durationIn,
+    const Callback &onComplete)
 {
-    if (duration < std::chrono::milliseconds {0})
-    {
-        throw std::invalid_argument("Request duration must be non-negative");
-    }
+    auto duration = pImpl->mOptions.getQueuedRequestExpiration();
+    if (durationIn != std::nullopt)
+    {   
+        if (*durationIn < std::chrono::milliseconds {0})
+        {
+            throw std::invalid_argument(
+               "Request duration must be non-negative");
+        }
+        duration = *durationIn;
+    }   
     return pImpl->tryPush(request, token, duration, onComplete); 
 }
 
 /// Submit bulk requests
+/*
 bool RequestQueue::submit(const BulkRequest &request,
                           const std::stop_token &token,
                           const Callback &onComplete)
@@ -264,17 +282,31 @@ bool RequestQueue::submit(const BulkRequest &request,
     auto duration = pImpl->mOptions.getQueuedRequestExpiration();
     return submit(request, token, duration, onComplete);
 }
+*/
 
-bool RequestQueue::submit(const BulkRequest &request,
-                          const std::stop_token &token,
-                          const std::chrono::milliseconds &duration,
-                          const Callback &onComplete)
+bool RequestQueue::submit(
+    const BulkRequest &request,
+    const std::stop_token &token,
+    const std::optional<std::chrono::milliseconds> &durationIn,
+    const Callback &onComplete)
 {
-    if (duration < std::chrono::milliseconds {0})
+    auto duration = pImpl->mOptions.getQueuedRequestExpiration();
+    if (durationIn != std::nullopt)
     {
-        throw std::invalid_argument("Request duration must be non-negative");
+        if (*durationIn < std::chrono::milliseconds {0})
+        {
+            throw std::invalid_argument(
+               "Request duration must be non-negative");
+        }
+        duration = *durationIn;
     }
     return pImpl->tryPush(request, token, duration, onComplete); 
+}
+
+/// Initialized?
+bool RequestQueue::isInitialized() const noexcept
+{
+    return pImpl->mInitialized;
 }
 
 /// Shutdown

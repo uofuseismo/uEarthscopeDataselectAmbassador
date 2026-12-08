@@ -14,15 +14,45 @@
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
+#include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
 #include "uEarthscopeDataselectAmbassador/version.hpp"
+#include "uEarthscopeDataselectAmbassador/grpc/dataService.hpp"
 #include "grpcServer/parseCommandLineOptions.hpp"
 #include "grpcServer/programOptions.hpp"
-#include "grpcServer/dataService.hpp"
 #include "utilities/logger.hpp"
 
-class Server
+class Process
 {
 public:
+    Process(::ProgramOptions &&options,
+            std::shared_ptr<spdlog::logger> logger) :
+        mOptions(std::move(options)),
+        mLogger(std::move(logger))
+    {
+        using namespace UEarthscopeDataselectAmbassador;
+        const CURLGlobal curlGlobal;
+        mEarthscopeClient
+            = std::make_shared<EarthscopeClient>
+              (
+                  mOptions.earthscopeClientOptions,
+                  curlGlobal,
+                  mLogger
+              );
+        mRequestQueue 
+            = std::make_shared<RequestQueue>
+              (
+                  mOptions.requestQueueOptions,
+                  mEarthscopeClient,
+                  mLogger
+              );
+    }
+
+    ::ProgramOptions mOptions;
+    std::shared_ptr<spdlog::logger> mLogger{nullptr};
+    std::shared_ptr<UEarthscopeDataselectAmbassador::EarthscopeClient>
+        mEarthscopeClient;
+    std::shared_ptr<UEarthscopeDataselectAmbassador::RequestQueue>
+        mRequestQueue;
 
 };
 
@@ -30,7 +60,6 @@ public:
 int main(int argc, char *argv[])
 {
     using namespace UEarthscopeDataselectAmbassador;
-    const CURLGlobal curlGlobal;
     Metrics::initializeMetricsSingleton();
     //NOLINTNEXTLINE(misc-include-cleaner)
     auto consoleLogger = spdlog::stdout_color_st("console");
@@ -91,6 +120,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+/*
     // Create the client
     auto earthscopeClient
         = std::make_shared<EarthscopeClient>
@@ -99,6 +129,20 @@ int main(int argc, char *argv[])
               curlGlobal,
               logger
           );
+*/
+    std::unique_ptr<Process> process;
+    try
+    {
+        process = std::make_unique<::Process> (std::move(programOptions),
+                                               logger); 
+    }
+    catch (const std::exception &e)
+    {
+        SPDLOG_LOGGER_CRITICAL(logger,
+                               "Failed to initialize server with {}",
+                               e.what());
+        return EXIT_FAILURE;
+    }
 
     return EXIT_SUCCESS;
 }

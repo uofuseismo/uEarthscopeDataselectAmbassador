@@ -12,6 +12,7 @@
 #endif
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/noDataCacheOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/requestQueueOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/serverOptions.hpp"
 #include "utilities/otelOptions.hpp"
 
@@ -45,12 +46,17 @@ struct ProgramOptions
         // Earthscope creds
         earthscopeClientOptions
             = EarthscopeClientOptions::fromInitializationFile(
-                 iniFile, "Earthscope"); 
+                 iniFile, "Earthscope");
 
         // No data cache
         noDataCacheOptions
             = NoDataCacheOptions::fromInitializationFile(
                  iniFile, "NoDataCache"); 
+
+        // Request queue optinos
+        requestQueueOptions
+            = RequestQueueOptions::fromInitializationFile(
+                 iniFile, "RequestQueue");
 
         // Rate limit
         maximumRequestsPerSecond
@@ -127,6 +133,8 @@ struct ProgramOptions
         otelGRPCLogOptions;
     UEarthscopeDataselectAmbassador::EarthscopeClientOptions
         earthscopeClientOptions;
+    UEarthscopeDataselectAmbassador::RequestQueueOptions
+        requestQueueOptions;
     UEarthscopeDataselectAmbassador::NoDataCacheOptions
         noDataCacheOptions;
     UEarthscopeDataselectAmbassador::GRPC::ServerOptions

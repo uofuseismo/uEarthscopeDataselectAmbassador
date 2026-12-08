@@ -40,6 +40,9 @@ public:
     RequestQueue(const RequestQueueOptions &options,
                  std::shared_ptr<EarthscopeClient> client,
                  std::shared_ptr<spdlog::logger> logger);
+
+    /// @result True indicates this class is initialized.
+    [[nodiscard]] bool isInitialized() const noexcept;
      
     /// @brief Enqueues a GET request to Earthscope.
     /// @param[in] request     The GET request to submit to Earthscope.
@@ -47,20 +50,24 @@ public:
     /// @param[in] onComplete  Defines how the worker thread unpacks the
     ///                        payload from Earthscope.
     /// @result True indicates the work was successfully enqueued.
+/*
     [[nodiscard]] bool submit(const Request &request,
                               const std::stop_token &token,
                               const Callback &onComplete);
+*/
     /// @brief Enqueues a GET request to Earthscope.
     /// @param[in] request       The POST request to submit to Earthscope.
     /// @param[in] stopToken     A mechanism to interrupt the POST request.
     /// @param[in] waitDuration  A maximum duration to wait for the request.
-    ///                          This cannot be negative.
+    ///                          This cannot be negative.  If it is std::nullopt 
+    ///                          then the default duration in the parameters
+    ///                          will be used.
     /// @param[in] onComplete    Defines how the worker thread unpacks the
     ///                          payload from Earthscope. 
     /// @result True indicates the work was successfully enqueued.
     [[nodiscard]] bool submit(const Request &request,
                               const std::stop_token &token,
-                              const std::chrono::milliseconds &duration,
+                              const std::optional<std::chrono::milliseconds> &waitDuration,
                               const Callback &onComplete);
     /// @brief Enqueues a POST request to Earthscope.
     /// @param[in] request     The POST request to submit to Earthscope.
@@ -68,20 +75,24 @@ public:
     /// @param[in] onComplete  Defines how the worker thread unpacks the
     ///                        payload from Earthscope. 
     /// @result True indicates the work was successfully enqueued.
+/*
     [[nodiscard]] bool submit(const BulkRequest &request,
                               const std::stop_token &token,
                               const Callback &onComplete);
+*/
     /// @brief Enqueues a POST request to Earthscope.
     /// @param[in] request       The POST request to submit to Earthscope.
     /// @param[in] stopToken     A mechanism to interrupt the POST request.
     /// @param[in] waitDuration  A maximum duration to wait for the request.
-    ///                          This cannot be negative.
+    ///                          This cannot be negative.  If it is std::nullopt
+    ///                          then the default duration in the parameters
+    ///                          will be used.
     /// @param[in] onComplete    Defines how the worker thread unpacks the
     ///                          payload from Earthscope. 
     /// @result True indicates the work was successfully enqueued.
     [[nodiscard]] bool submit(const BulkRequest &request,
                               const std::stop_token &token,
-                              const std::chrono::milliseconds &duration,
+                              const std::optional<std::chrono::milliseconds> &waitDuration,
                               const Callback &onComplete);
 
     /// @brief Stops accepting work and joins.
