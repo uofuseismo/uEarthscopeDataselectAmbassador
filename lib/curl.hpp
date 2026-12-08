@@ -3,6 +3,7 @@
 #include <exception>
 #include <expected>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <spdlog/spdlog.h>
@@ -23,6 +24,15 @@ struct HTTPResponse
     std::string contentType; ///< e.g., application/vnd.fdsn.mseed
     long status{0};          ///< HTTP status code
 };
+
+/// Returning non-zero makes curl abort with CURLE_ABORTED_BY_CALLBACK.
+[[nodiscard]] inline int abortIfStopRequested(void *clientp,
+                                              curl_off_t, curl_off_t,
+                                              curl_off_t, curl_off_t)
+{
+    const auto *token = static_cast<const std::stop_token *> (clientp);
+    return (token != nullptr && token->stop_requested()) ? 1 : 0;
+}
 
 [[nodiscard]] inline size_t writeToBuffer(char *ptr, const size_t size,
                                           const size_t nmemb, void *userp)
@@ -47,6 +57,7 @@ public:
                            // RECV_ERROR, GOT_NOTHING, PARTIAL_FILE
         TLSFailed,         // SSL_*, PEER_FAILED_VERIFICATION
         TooLarge,          // FILESIZE_EXCEEDED
+        Cancelled,         // Client cancelled request
         Other
     };
 public:
@@ -69,6 +80,9 @@ public:
         setOption(CURLOPT_WRITEFUNCTION,
                   &writeToBuffer,
                   "Failed to set write callback");
+        setOption(CURLOPT_XFERINFOFUNCTION,
+                  &abortIfStopRequested,
+                  "Failed to set transfer info callback");
         setOption(CURLOPT_FOLLOWLOCATION, 1L, "Failed to set follow location");
     }
 
@@ -112,6 +126,8 @@ public:
             case CURLE_SSL_ENGINE_INITFAILED:
             case CURLE_ECH_REQUIRED:
                 return CURLHandle::Error::TLSFailed;
+            case CURLE_ABORTED_BY_CALLBACK:
+                return CURLHandle::Error::Cancelled;
             default:
                 return CURLHandle::Error::Other;   // WRITE_ERROR, OUT_OF_MEMORY, ...
         }
@@ -121,8 +137,13 @@ public:
     std::expected<HTTPResponse, Error> 
     perform(const std::string &url,
             const std::string *postBody,
+            const std::stop_token &stopToken,
             spdlog::logger *logger)
     {
+        if (stopToken.stop_requested())
+        {
+            return std::unexpected(Error::Cancelled);
+        }
         if (url.empty())
         {
             return std::unexpected(Error::InvalidURL);
@@ -180,6 +201,13 @@ public:
             setOption(CURLOPT_WRITEDATA, &buffer, "Failed to set write buffer");
             setOption(CURLOPT_ERRORBUFFER, errorBuffer.data(),
                       "Failed to set error buffer");
+            // Progress callbacks are only needed when someone can stop us
+            const bool stoppable = stopToken.stop_possible();
+            setOption(CURLOPT_XFERINFODATA,
+                      stoppable ? &stopToken : nullptr,
+                      "Failed to set transfer info data");
+            setOption(CURLOPT_NOPROGRESS, stoppable ? 0L : 1L,
+                      "Failed to set no progress");
         }
         catch (const std::exception &e)
         {
@@ -196,6 +224,8 @@ public:
         // Don't leave the handle pointing at stack memory
         curl_easy_setopt(mCurl.get(), CURLOPT_WRITEDATA, nullptr);
         curl_easy_setopt(mCurl.get(), CURLOPT_ERRORBUFFER, nullptr);
+        curl_easy_setopt(mCurl.get(), CURLOPT_XFERINFODATA, nullptr);
+        curl_easy_setopt(mCurl.get(), CURLOPT_NOPROGRESS, 1L);
 
         if (code != CURLE_OK)
         {
@@ -207,6 +237,10 @@ public:
                 if (error == Error::TLSFailed)
                 {
                     SPDLOG_LOGGER_CRITICAL(logger, "TLS failure: {}", details);
+                }
+                else if (error == Error::Cancelled)
+                {
+                    SPDLOG_LOGGER_DEBUG(logger, "Request cancelled");
                 }
                 else
                 {
@@ -238,21 +272,23 @@ public:
         return response;
     }
 
-
-
     [[nodiscard]] 
-    std::expected<HTTPResponse, Error> get(const std::string &url,
-                                           spdlog::logger *logger)
+    std::expected<HTTPResponse, Error>
+        get(const std::string &url,
+            const std::stop_token &stopToken,
+            spdlog::logger *logger)
     {
-        return perform(url, nullptr, logger);
+        return perform(url, nullptr, stopToken, logger);
     }
 
     [[nodiscard]] 
-    std::expected<HTTPResponse, Error> post(const std::string &url,
-                                            const std::string &postBody,
-                                            spdlog::logger *logger)
+    std::expected<HTTPResponse, Error>
+        post(const std::string &url,
+             const std::string &postBody,
+             const std::stop_token &stopToken,
+             spdlog::logger *logger)
     {
-        return perform(url, &postBody, logger);
+        return perform(url, &postBody, stopToken, logger);
     }
 
     void setRequestTimeOut(const std::chrono::milliseconds &timeOut)

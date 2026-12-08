@@ -2,6 +2,7 @@
 #include <expected>
 #include <memory>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <utility>
 #ifndef NDEBUG
@@ -76,7 +77,7 @@ public:
     <
         EarthscopeClient::Response,
         EarthscopeClient::Error
-    > get(const std::string &url) const
+    > get(const std::string &url, const std::stop_token &token) const
     {
         if (!mInitialized)
         {
@@ -114,7 +115,7 @@ public:
             {
                 metrics.incrementEarthscopeRequestsCounter();
                 if (attempt > 1){metrics.incrementEarthscopeRetriesCounter();}
-                auto curlResponse = curlHandle->get(url, mLogger.get());
+                auto curlResponse = curlHandle->get(url, token, mLogger.get());
                 if (curlResponse.has_value())
                 {
                     Response response
@@ -162,7 +163,8 @@ public:
         EarthscopeClient::Error
     > 
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    post(const std::string &url, const std::string &postBody) const
+    post(const std::string &url, const std::string &postBody,
+         const std::stop_token &token) const
     {   
         if (!mInitialized)
         {   
@@ -201,7 +203,7 @@ public:
                 metrics.incrementEarthscopeRequestsCounter();
                 if (attempt > 1){metrics.incrementEarthscopeRetriesCounter();}
                 auto curlResponse
-                    = curlHandle->post(url, postBody, mLogger.get());
+                    = curlHandle->post(url, postBody, token, mLogger.get());
                 if (curlResponse.has_value())
                 {
                     Response response
@@ -279,6 +281,10 @@ public:
         {
             return Error::ServerError;
         }
+        else if (error == CURLHandle::Error::Cancelled)
+        {
+            return Error::Cancelled;
+        }
         else
         {
             SPDLOG_LOGGER_ERROR(mLogger, "Unhandled cURL error");
@@ -316,6 +322,13 @@ bool EarthscopeClient::isInitialized() const noexcept
 std::expected<EarthscopeClient::Response, EarthscopeClient::Error>
 EarthscopeClient::get(const Request &request)  const
 {
+    return get(request, {});
+}
+
+std::expected<EarthscopeClient::Response, EarthscopeClient::Error>
+EarthscopeClient::get(const Request &request,
+                      const std::stop_token &token)  const
+{
     if (!isInitialized())
     {
         SPDLOG_LOGGER_ERROR(pImpl->mLogger,
@@ -335,12 +348,19 @@ EarthscopeClient::get(const Request &request)  const
                            e.what());
         return std::unexpected(Error::InvalidRequest);
     }
-    return pImpl->get(url);
+    return pImpl->get(url, token);
 }
 
 /// POST request
 std::expected<EarthscopeClient::Response, EarthscopeClient::Error>
 EarthscopeClient::post(const BulkRequest &request) const
+{
+    return post(request, {});
+}
+
+std::expected<EarthscopeClient::Response, EarthscopeClient::Error>
+EarthscopeClient::post(const BulkRequest &request,
+                       const std::stop_token &token) const
 {
     if (!isInitialized())
     {
@@ -367,7 +387,7 @@ EarthscopeClient::post(const BulkRequest &request) const
                             e.what());
         return std::unexpected(Error::ServerError);
     }
-    return pImpl->post(url, postBody);
+    return pImpl->post(url, postBody, token);
 }
 
 /// Destructor

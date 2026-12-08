@@ -77,14 +77,16 @@ public:
             dataServiceOptions.setMaximumRequestsPerSecond(
                 mOptions.maximumRequestsPerSecond);
         }
-        if (mOptions.grpcServerOptions.hasServerCertificate() &&
-            mOptions.grpcServerOptions.hasServerKey())
+        auto accessToken = mOptions.grpcServerOptions.getAccessToken();
+        if (accessToken != std::nullopt)
         {
-            auto accessToken = mOptions.grpcServerOptions.getAccessToken();
-            if (accessToken != std::nullopt)
+            if (!mOptions.grpcServerOptions.hasServerCertificate() || 
+                !mOptions.grpcServerOptions.hasServerKey())
             {
-                dataServiceOptions.setAccessToken(*accessToken);
+                throw std::invalid_argument(
+                   "An access token requires a server cert and key");
             }
+            dataServiceOptions.setAccessToken(*accessToken);
         }
         auto dataService = std::make_unique<GRPC::DataService>
             (dataServiceOptions,

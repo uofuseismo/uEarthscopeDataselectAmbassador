@@ -105,6 +105,10 @@ grpc::Status toStatus(const RequestQueue::Failure &failure)
                 return {grpc::StatusCode::UNAVAILABLE,
                         "Earthscope timed out - try again later"};
             }
+            else if (e == ClientError::Cancelled)
+            {
+                return {grpc::StatusCode::CANCELLED, "Request cancelled"};
+            }
             else
             {
                 return {grpc::StatusCode::INTERNAL,

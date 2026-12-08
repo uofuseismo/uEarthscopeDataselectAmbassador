@@ -2,6 +2,7 @@
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_EARTHSCOPE_CLIENT_HPP
 #include <expected>
 #include <memory> 
+#include <stop_token>
 #include <spdlog/logger.h>
 namespace UEarthscopeDataselectAmbassador
 {
@@ -35,6 +36,7 @@ public:
         TimedOut,          /*!< Request timed out. */
         TooLarge,          /*!< The resulting payload was too large, retrying
                                 won't help here. */
+        Cancelled,         /*!< The client cancelled the cURL request. */
         ServerError        /*!< An internal server error. */ 
     };
 public:
@@ -54,8 +56,15 @@ public:
 
     /// @brief Performs a GET request to the Earthscope FDSNWS.
     [[nodiscard]] auto get(const Request &request) const -> std::expected<Response, Error>;
+    /// @brief Performs a GET request that is aborted if stopToken fires.
+    [[nodiscard]] auto get(const Request &request,
+                           const std::stop_token &stopToken) const -> std::expected<Response, Error>;
+
     /// @brief Performs a POST request to the Earthscope FDSNWS.
     [[nodiscard]] auto post(const BulkRequest &request) const -> std::expected<Response, Error>;
+    /// @brief Performs a POST request that is aborted if stopToken fires.
+    [[nodiscard]] auto post(const BulkRequest &request,
+                            const std::stop_token &stopToken) const -> std::expected<Response, Error>;
 
     /// @brief Destructor
     ~EarthscopeClient();

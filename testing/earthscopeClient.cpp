@@ -1,5 +1,7 @@
 #include <chrono>
 #include <stdexcept>
+#include <stop_token>
+#include <thread>
 #include <string>
 #include <utility>
 #include <catch2/catch_test_macros.hpp>
@@ -224,5 +226,63 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - POST wire",
         REQUIRE_FALSE(result.has_value());
         REQUIRE(result.error() == EarthscopeClient::Error::InvalidRequest);
         REQUIRE(server.connections() == 0);
+    }
+}
+
+// A stop token aborts a transfer that is stuck waiting on the origin.
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - cancellation",
+          "[client][cancel]")
+{
+    using Testing::FakeServer;
+    const CURLGlobal curlGlobal;
+    auto options = makeOptions();
+    options.setAccessToken("fake.jwt.token");
+    options.setGetRequestTimeOut(std::chrono::seconds {30});
+    options.setPostRequestTimeOut(std::chrono::seconds {30});
+
+    SECTION("A stop mid-transfer aborts promptly and is not retried")
+    {
+        const FakeServer server{FakeServer::Mode::Stall};
+        options.setEndpoint(server.endpoint());
+        const EarthscopeClient client{options, curlGlobal, nullptr};
+        std::stop_source stopSource;
+        const std::jthread stopper{[&stopSource]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds {300});
+            stopSource.request_stop();
+        }};
+        const auto start = std::chrono::steady_clock::now();
+        const auto result = client.post(makeBulkRequest(),
+                                        stopSource.get_token());
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        REQUIRE_FALSE(result.has_value());
+        REQUIRE(result.error() == EarthscopeClient::Error::Cancelled);
+        // Well before the 5 s stall detector or the 30 s timeout
+        REQUIRE(elapsed < std::chrono::milliseconds {2500});
+        REQUIRE(server.connections() == 1);
+    }
+
+    SECTION("An already stopped token never connects")
+    {
+        const FakeServer server{FakeServer::Mode::Respond};
+        options.setEndpoint(server.endpoint());
+        const EarthscopeClient client{options, curlGlobal, nullptr};
+        const std::stop_source stopSource;
+        stopSource.request_stop();
+        const auto result = client.get(makeRequest(), stopSource.get_token());
+        REQUIRE_FALSE(result.has_value());
+        REQUIRE(result.error() == EarthscopeClient::Error::Cancelled);
+        REQUIRE(server.connections() == 0);
+    }
+
+    SECTION("An unstopped token doesn't change a normal transfer")
+    {
+        const FakeServer server{FakeServer::Mode::Respond};
+        options.setEndpoint(server.endpoint());
+        const EarthscopeClient client{options, curlGlobal, nullptr};
+        const std::stop_source stopSource;
+        const auto result = client.get(makeRequest(), stopSource.get_token());
+        REQUIRE(result.has_value());
+        REQUIRE(result->payload == FakeServer::PAYLOAD);
     }
 }

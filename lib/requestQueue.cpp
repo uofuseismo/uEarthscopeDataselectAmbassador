@@ -120,14 +120,16 @@ public:
         return false;
     }
 
-    [[nodiscard]] RequestQueue::Result fetch(const BulkRequest &request)
+    [[nodiscard]] RequestQueue::Result fetch(const BulkRequest &request,
+                                             const std::stop_token &token)
     {
-        return mClient->post(request);
+        return mClient->post(request, token);
     }
  
-    [[nodiscard]] RequestQueue::Result fetch(const Request &request)
+    [[nodiscard]] RequestQueue::Result fetch(const Request &request,
+                                             const std::stop_token &token)
     {
-        return mClient->get(request);
+        return mClient->get(request, token);
     }
 
     // N.B. For every path a thread processing a job can go this function
@@ -176,10 +178,23 @@ public:
                 metrics.incrementNumberOfRequestsInFlight();
                 try
                 {
+                    std::stop_source fetchStop;
+                    const auto stopFetch
+                        = [&fetchStop]{ fetchStop.request_stop(); };
+                    const std::stop_callback onJobStop{job->token, stopFetch};
+                    const std::stop_callback onShutdown
+                    {
+                        mShutdownSource.get_token(),
+                        stopFetch
+                    };
                     // GET/POST data
-                    auto result = std::visit([this](const auto &request)
-                                             { return fetch(request); },
-                                              job->request);
+                    auto result
+                        = std::visit([this, &fetchStop](const auto &request)
+                                     { 
+                                        return fetch(request,
+                                                     fetchStop.get_token());
+                                      },
+                                     job->request);
                     metrics.decrementNumberOfRequestsInFlight();
                     // Process the result
                     runCallback(*job, std::move(result));
@@ -206,6 +221,7 @@ public:
     void shutdown()
     {
         mShuttingDown.store(true);
+        mShutdownSource.request_stop();
         mBoundedQueue.close();
         for (auto &worker : mWorkers)
         {
@@ -223,6 +239,7 @@ public:
     std::shared_ptr<spdlog::logger> mLogger;
     BoundedQueue<::Job> mBoundedQueue;
     std::atomic<bool> mShuttingDown{false};
+    std::stop_source mShutdownSource;
     // N.B. Destruction is reverse order of construction.  Want workers
     //      to join before the queue, client, and logger they used are
     //      destroyed.

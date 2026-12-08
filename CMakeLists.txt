@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(uEarthscopeDataselectAmbassador VERSION 0.1.5 LANGUAGES CXX)
+project(uEarthscopeDataselectAmbassador VERSION 0.2.1 LANGUAGES CXX)
 enable_testing()
 
 option(BUILD_SHARED_LIBS "Build using shared libraries" OFF)
@@ -289,6 +289,7 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
        testing/bulkRequest.cpp
        testing/earthscopeClientOptions.cpp
        testing/earthscopeClient.cpp
+       testing/grpc/dataService.cpp
        testing/grpc/requestIdentifierInterceptor.cpp
        testing/grpc/serverOptions.cpp
        testing/grpc/toResponses.cpp
@@ -296,7 +297,8 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
        testing/miniseed/selection.cpp
        testing/noDataCache.cpp
        testing/rateLimiter.cpp
-       testing/request.cpp)
+       testing/request.cpp
+       testing/requestQueue.cpp)
    add_executable(unitTests ${TEST_SRC})
    set_target_properties(unitTests PROPERTIES
                          CXX_STANDARD 23
