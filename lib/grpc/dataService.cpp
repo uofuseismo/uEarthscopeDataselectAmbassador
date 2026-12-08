@@ -44,6 +44,23 @@ namespace UAPIV1 = UEarthscopeDataselectAmbassadorAPI::V1;
 namespace
 {
 
+[[nodiscard]]
+bool validateClient(const grpc::CallbackServerContext *context,
+                    const std::string &accessToken)
+{
+    for (const auto &item : context->client_metadata())
+    {   
+        if (item.first == "x-custom-auth-token")
+        {
+            if (item.second == accessToken)
+            {
+                return true;
+            }
+        }
+    }   
+    return false;
+}
+
 [[nodiscard]] std::optional<std::chrono::milliseconds>
 timeRemaining(const grpc::CallbackServerContext &context)
 {
@@ -169,6 +186,7 @@ public:
         mMaximumResponseMessageSize
             = static_cast<size_t>
               (mOptions.getMaximumStreamingResponseMessageSizeInBytes());
+        mAccessToken = mOptions.getAccessToken();
 
         if (mLogger == nullptr)
         {
@@ -186,6 +204,7 @@ public:
     std::shared_ptr<RequestQueue> mClient{nullptr};
     std::shared_ptr<spdlog::logger> mLogger{nullptr};
     std::shared_ptr<RateLimiter> mRateLimiter{nullptr};
+    std::optional<std::string> mAccessToken{std::nullopt};
     size_t mMaximumResponseMessageSize{4194304 - 65536};
 };
 
@@ -205,6 +224,7 @@ grpc::ServerWriteReactor
                 const UAPIV1::GetStreamsRequest &request,
                 RequestQueue &client,
                 RateLimiter *rateLimiter,
+                const std::optional<std::string> &accessToken,
                 const size_t maximumResponseMessageSize,
                 std::shared_ptr<spdlog::logger> logger) :
             mLogger(std::move(logger)),
@@ -220,6 +240,21 @@ grpc::ServerWriteReactor
                 }
             }
             mRequestIdentifier = GRPC::toRequestIdentifier(*context);
+
+            // Check the client's token
+            if (accessToken != std::nullopt)
+            {
+                if (!::validateClient(context, *accessToken))
+                {
+                    SPDLOG_LOGGER_WARN(mLogger,
+                                       "{} rejected - invalid token",
+                                       mRequestIdentifier);
+                    Finish({grpc::StatusCode::UNAUTHENTICATED,
+                             "Invalid access token"});
+                    return;
+                }
+            }
+ 
 
             // Unpack the requests 
             auto nRequests = static_cast<int> (request.requests_size());
@@ -497,6 +532,7 @@ grpc::ServerWriteReactor
                        *request,
                        *pImpl->mClient,
                        pImpl->mRateLimiter.get(),
+                       pImpl->mAccessToken,
                        pImpl->mMaximumResponseMessageSize,
                        pImpl->mLogger);
 }
