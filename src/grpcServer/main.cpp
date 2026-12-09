@@ -23,6 +23,7 @@
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
+#include "uEarthscopeDataselectAmbassador/noDataCache.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
 #include "uEarthscopeDataselectAmbassador/version.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/dataService.hpp"
@@ -66,6 +67,12 @@ public:
                   mLogger
               );
 
+        mNoDataCache
+            = std::make_shared<NoDataCache>
+              (
+                  mOptions.noDataCacheOptions
+              );
+
         // Create services
         std::map<std::string, std::unique_ptr<grpc::Service>> servicesMap;
  
@@ -99,6 +106,7 @@ public:
         auto dataService = std::make_unique<GRPC::DataService>
             (dataServiceOptions,
              mRequestQueue,
+             mNoDataCache,
              mLogger);
         std::pair<std::string, std::unique_ptr<grpc::Service>>
             dataServiceItem{ "DataService", std::move(dataService) };
@@ -278,9 +286,11 @@ public:
     ::ProgramOptions mOptions;
     std::shared_ptr<spdlog::logger> mLogger{nullptr};
     std::shared_ptr<UEarthscopeDataselectAmbassador::EarthscopeClient>
-        mEarthscopeClient;
+        mEarthscopeClient{nullptr};
     std::shared_ptr<UEarthscopeDataselectAmbassador::RequestQueue>
-        mRequestQueue;
+        mRequestQueue{nullptr};
+    std::shared_ptr<UEarthscopeDataselectAmbassador::NoDataCache>
+        mNoDataCache{nullptr};
     std::unique_ptr<UEarthscopeDataselectAmbassador::GRPC::Server>
         mGRPCServer{nullptr};
     std::map<std::string, std::future<void>> mFuturesMap;

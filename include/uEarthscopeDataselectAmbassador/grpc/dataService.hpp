@@ -11,6 +11,7 @@
 namespace UEarthscopeDataselectAmbassador
 {
  class EarthscopeClient;
+ class NoDataCache;
  class RequestQueue;
  namespace GRPC
  {
@@ -39,12 +40,12 @@ public:
     /// @param[in] requestQueue  Manages requests to Earthscope in a
     ///                          thread-safe way.  This must be defined and
     ///                          isInitialized() must be true.
-    /// @param[in] rateLimiter   Rate-limits client requests before they are
-    ///                          propagated to Earthscope.  This can be null
-    ///                          in which case there is no rate limiting.
+    /// @param[in] noDataCache   A cache to catch requests that result in
+    ///                          no data.  This can be null.
     /// @param[in] logger   The application logger.  This can be null.
     DataService(const DataServiceOptions &options,
                 std::shared_ptr<RequestQueue> requestQueue,
+                std::shared_ptr<NoDataCache> noDataCache,
                 std::shared_ptr<spdlog::logger> logger); 
  
     /// @brief RPC to stream data for selections.

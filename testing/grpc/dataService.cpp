@@ -33,6 +33,8 @@
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
+#include "uEarthscopeDataselectAmbassador/noDataCache.hpp"
+#include "uEarthscopeDataselectAmbassador/noDataCacheOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueueOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/dataService.hpp"
@@ -106,6 +108,7 @@ struct Settings
     std::optional<int> requestsPerSecond{std::nullopt};
     std::function<void (const std::string &, const std::chrono::nanoseconds &)>
         routeDurationCallback{nullptr};
+    std::shared_ptr<NoDataCache> noDataCache{nullptr};
 };
 
 class InterceptorFactory :
@@ -154,7 +157,7 @@ public:
                 settings.routeDurationCallback);
         }
         mService = std::make_unique<GRPC::DataService>
-                   (serviceOptions, mQueue, nullptr);
+                   (serviceOptions, mQueue, settings.noDataCache, nullptr);
 
         grpc::ServerBuilder builder;
         int port{0};
@@ -668,4 +671,118 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataServiceOptions - route dur
         });
     options.getRouteDurationCallback()("GetStreams", std::chrono::seconds {1});
     REQUIRE(calls == 1);
+}
+
+namespace
+{
+[[nodiscard]] std::shared_ptr<NoDataCache> makeNoDataCache()
+{
+    NoDataCacheOptions options;
+    options.setMaximumNumberOfEntries(100);
+    options.setTimeToLive(std::chrono::minutes {1});
+    return std::make_shared<NoDataCache> (options);
+}
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataService - no data cache",
+          "[grpc][dataService][noDataCache]")
+{
+    auto &metrics = Metrics::MetricsSingleton::getInstance();
+    metrics.resetMetrics();
+    Fixture fixture{Settings {.noDataCache = makeNoDataCache()}};
+    const std::vector<std::pair<std::string, Code::ReturnCode>> NONE_OF_THREE
+    {
+        {"CWU",  Code::RETURN_CODE_NO_DATA_FOUND},
+        {"CTU",  Code::RETURN_CODE_NO_DATA_FOUND},
+        {"BMUT", Code::RETURN_CODE_NO_DATA_FOUND}
+    };
+
+    SECTION("A repeated no-data request never goes upstream")
+    {
+        const auto status = GENERATE(204, 404);
+        fixture.upstream.setResponse(status, "");
+        requireStreams(fixture.call(threeStations()), NONE_OF_THREE);
+        REQUIRE(fixture.upstream.requests() == 1);
+        requireStreams(fixture.call(threeStations()), NONE_OF_THREE);
+        REQUIRE(fixture.upstream.requests() == 1);
+        REQUIRE(metrics.get204CacheHitCount() == 3);
+        REQUIRE(metrics.getEarthscope204ResponseCounts() == 1);
+        REQUIRE(eventually([&]{ return routeCount(metrics.getSuccessCounters()) == 2; }));
+    }
+
+    SECTION("Only uncached streams go upstream and order is kept")
+    {
+        fixture.upstream.setResponse(204, "");
+        UAPI::GetStreamsRequest first;
+        *first.add_requests() = makeStream("CWU", "HHZ");
+        requireStreams(fixture.call(first),
+                       {{"CWU", Code::RETURN_CODE_NO_DATA_FOUND}});
+        // The fake answers with whatever it holds, so hold no CWU HHZ, as
+        // EarthScope wouldn't when it isn't asked for it
+        fixture.upstream.setResponse(200, readFixture("uuMissingChannel.mseed"));
+        UAPI::GetStreamsRequest request;
+        *request.add_requests() = makeStream("CWU", "HHZ");
+        *request.add_requests() = makeStream("CTU", "HHZ");
+        *request.add_requests() = makeStream("BMUT", "HHZ");
+        requireStreams(fixture.call(request),
+                       {{"CWU",  Code::RETURN_CODE_NO_DATA_FOUND},
+                        {"CTU",  Code::RETURN_CODE_SUCCESS},
+                        {"BMUT", Code::RETURN_CODE_SUCCESS}});
+        REQUIRE(fixture.upstream.requests() == 2);
+        const auto body = fixture.upstream.lastBody();
+        REQUIRE(body.find("CWU") == std::string::npos);
+        REQUIRE(body.find("UU CTU 01 HHZ") != std::string::npos);
+        REQUIRE(body.find("UU BMUT 01 HHZ") != std::string::npos);
+        REQUIRE(metrics.get204CacheHitCount() == 1);
+        REQUIRE(metrics.getEarthscope204ResponseCounts() == 1);
+    }
+
+    SECTION("A stream missing from a 200 is not cached")
+    {
+        fixture.upstream.setResponse(200, readFixture("uuMissingChannel.mseed"));
+        UAPI::GetStreamsRequest request;
+        *request.add_requests() = makeStream("CWU", "HHZ");
+        *request.add_requests() = makeStream("CTU", "HHZ");
+        *request.add_requests() = makeStream("BMUT", "HHZ");
+        const std::vector<std::pair<std::string, Code::ReturnCode>> expected
+        {
+            {"CWU",  Code::RETURN_CODE_NO_DATA_FOUND},
+            {"CTU",  Code::RETURN_CODE_SUCCESS},
+            {"BMUT", Code::RETURN_CODE_SUCCESS}
+        };
+        requireStreams(fixture.call(request), expected);
+        requireStreams(fixture.call(request), expected);
+        REQUIRE(fixture.upstream.requests() == 2);
+        REQUIRE(fixture.upstream.lastBody().find("UU CWU 01 HHZ")
+             != std::string::npos);
+        REQUIRE(metrics.get204CacheHitCount() == 0);
+        REQUIRE(metrics.getEarthscope204ResponseCounts() == 0);
+    }
+
+    SECTION("Duplicates are rejected even when every stream is cached")
+    {
+        fixture.upstream.setResponse(204, "");
+        UAPI::GetStreamsRequest single;
+        *single.add_requests() = makeStream("CTU", "HHZ");
+        requireStreams(fixture.call(single),
+                       {{"CTU", Code::RETURN_CODE_NO_DATA_FOUND}});
+        auto duplicate = single;
+        *duplicate.add_requests() = makeStream("CTU", "HHZ");
+        const auto result = fixture.call(duplicate);
+        REQUIRE(result.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+        REQUIRE(fixture.upstream.requests() == 1);
+        REQUIRE(metrics.get204CacheHitCount() == 0);
+    }
+
+    SECTION("Upstream errors are not cached")
+    {
+        fixture.upstream.setResponse(503, "Busy");
+        REQUIRE(fixture.call(threeStations()).status.error_code()
+             == grpc::StatusCode::UNAVAILABLE);
+        fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        REQUIRE(fixture.upstream.requests() == 2);
+        REQUIRE(metrics.get204CacheHitCount() == 0);
+    }
+    metrics.resetMetrics();
 }

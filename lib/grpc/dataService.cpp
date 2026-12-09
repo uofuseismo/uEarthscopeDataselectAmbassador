@@ -25,6 +25,7 @@
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/bulkRequest.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
+#include "uEarthscopeDataselectAmbassador/noDataCache.hpp"
 #include "uEarthscopeDataselectAmbassador/rateLimiter.hpp"
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
@@ -171,10 +172,12 @@ class GRPC::DataService::DataServiceImpl
 public:
     DataServiceImpl(const DataServiceOptions &options,
                     std::shared_ptr<RequestQueue> client,
+                    std::shared_ptr<NoDataCache> noDataCache,
                     std::shared_ptr<spdlog::logger> logger) :
         mOptions(options),
         mClient(std::move(client)),
-        mLogger(std::move(logger))
+        mLogger(std::move(logger)),
+        mNoDataCache(std::move(noDataCache))
     {
         if (!mClient->isInitialized())
         {
@@ -208,6 +211,7 @@ public:
     std::shared_ptr<RequestQueue> mClient{nullptr};
     std::shared_ptr<spdlog::logger> mLogger{nullptr};
     std::shared_ptr<RateLimiter> mRateLimiter{nullptr};
+    std::shared_ptr<NoDataCache> mNoDataCache{nullptr};
     std::optional<std::string> mAccessToken{std::nullopt};
     size_t mMaximumResponseMessageSize{4194304 - 65536};
 };
@@ -228,9 +232,11 @@ grpc::ServerWriteReactor
                 const UAPIV1::GetStreamsRequest &request,
                 RequestQueue &client,
                 RateLimiter *rateLimiter,
+                NoDataCache *noDataCache,
                 const DataServiceOptions &options,
                 std::shared_ptr<spdlog::logger> logger) :
             mLogger(std::move(logger)),
+            mNoDataCache(noDataCache),
             mOnSuccessDurationCallback
             {
                 options.getRouteDurationCallback()
@@ -324,7 +330,38 @@ grpc::ServerWriteReactor
             BulkRequest bulkRequest;
             try
             {
-                bulkRequest.setRequests(std::move(requests));
+                // Sanitize the requests
+                bulkRequest.setRequests(requests);
+                // And check the cache
+                if (mNoDataCache != nullptr)
+                {
+                    auto &metrics = Metrics::MetricsSingleton::getInstance();
+                    std::vector<Request> upstreamRequests;
+                    upstreamRequests.reserve(requests.size());
+                    for (auto &streamRequest : requests)
+                    {
+                        auto key = streamRequest.toString();
+                        if (mNoDataCache->contains(key))
+                        {
+                            metrics.increment204CacheHitCounter();
+                            continue;
+                        }
+                        mUpstreamCacheKeys.push_back(std::move(key));
+                        upstreamRequests.push_back(std::move(streamRequest));
+                    }
+                    // Every stream is known to be empty so don't ask EarthScope
+                    if (upstreamRequests.empty())
+                    {
+                        mPayload.status = 204;
+                        nextWrite();
+                        return;
+                    }
+                    // If the list was truncated then set it
+                    if (upstreamRequests.size() < requests.size())
+                    {
+                        bulkRequest.setRequests(std::move(upstreamRequests));
+                    }
+                }
             }
             catch (const std::invalid_argument &e)
             {
@@ -522,6 +559,28 @@ grpc::ServerWriteReactor
                     return;
                 }
                 mPayload = std::move(*requestQueueResponse);
+                // Entire request was a miss - update the no data cache
+                if (mPayload.status == 204 || mPayload.status == 404)
+                {
+                    Metrics::MetricsSingleton::getInstance()
+                       .incrementEarthscope204ResponseCounter();
+                    if (mNoDataCache != nullptr)
+                    {
+                        try
+                        {
+                            for (const auto &key : mUpstreamCacheKeys)
+                            {
+                                mNoDataCache->insert(key);
+                            }
+                        }
+                        catch (const std::exception &e)
+                        {
+                            SPDLOG_LOGGER_WARN(mLogger,
+                               "{} failed to update no-data cache because {}",
+                               mRequestIdentifier, e.what());
+                        }
+                    }
+                } 
                 nextWrite(); // Start streaming
             }
             catch (const std::exception &e)
@@ -555,6 +614,8 @@ grpc::ServerWriteReactor
         std::vector<UAPIV1::StreamIdentifier> mStreamIdentifiers;
         std::vector<UAPIV1::GetStreamsResponse> mPendingResponses;
         std::vector<MiniSEED::Selection>::const_iterator mNextSelectionIterator;
+        std::vector<std::string> mUpstreamCacheKeys;
+        NoDataCache *mNoDataCache{nullptr};
         std::function
         <
             void (std::expected<EarthscopeClient::Response, 
@@ -580,6 +641,7 @@ grpc::ServerWriteReactor
                        *request,
                        *pImpl->mClient,
                        pImpl->mRateLimiter.get(),
+                       pImpl->mNoDataCache.get(),
                        pImpl->mOptions,
                        pImpl->mLogger);
 }
@@ -588,11 +650,13 @@ grpc::ServerWriteReactor
 GRPC::DataService::DataService(
     const DataServiceOptions &options,
     std::shared_ptr<RequestQueue> client,
+    std::shared_ptr<NoDataCache> noDataCache,
     std::shared_ptr<spdlog::logger> logger) :
     pImpl(std::make_unique<DataServiceImpl>
          (
              options,
              std::move(client),
+             std::move(noDataCache),
              std::move(logger)
          ))
 {

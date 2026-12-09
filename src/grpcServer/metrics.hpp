@@ -38,8 +38,8 @@ opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     clientErrorCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     earthscopeUnauthorizedCounter{nullptr};
-//opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
-//    earthscope204ResponsesCounter{nullptr};
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+    earthscope204ResponsesCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     serverErrorCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
@@ -50,8 +50,8 @@ opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     earthscopeRetriesCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     rateLimitedCounter{nullptr};
-//opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
-//    cache204HitCounter{nullptr};
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+    cache204HitCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     requestQueueCancelledCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
@@ -342,6 +342,16 @@ void createMeters(const ::ProgramOptions &options)
              "Number of requests rejected by the rate limiter",
              "{request}",
              ::observe<&MetricsSingleton::getRateLimitedRequestsCount>);
+
+    // 204 cache hits
+    cache204HitCounter
+        = ::makeInt64Counter( 
+             meter,
+             "seismic_data.earthscope.grpc.server.no_data_cache_hit_rejections",
+             "Amount of requests rejected because they are duplicates of previous 204 requests",
+             "{request}",
+             ::observe<&MetricsSingleton::get204CacheHitCount>);
+
  
     // Request queue - cancelled
     requestQueueCancelledCounter
@@ -362,6 +372,7 @@ void createMeters(const ::ProgramOptions &options)
              ::observe<&MetricsSingleton::getNumberOfExpiredRequests>);
 
 
+    // Request queue size
     requestQueueSizeUpDownCounter
        = ::makeInt64UpDownCounter(
              meter,
@@ -370,6 +381,7 @@ void createMeters(const ::ProgramOptions &options)
              "{request}",
              ::observe<&MetricsSingleton::getNumberOfQueuedRequests>);
 
+    // Request queue in flight 
     requestQueueInFlightUpDownCounter
        = ::makeInt64UpDownCounter(
              meter,
@@ -423,7 +435,14 @@ void createMeters(const ::ProgramOptions &options)
              "By",
              ::observe<&MetricsSingleton::getBytesDownloadedCount>);
 
-
+    // 204 responses from earthscope
+    earthscope204ResponsesCounter
+       = ::makeInt64Counter(
+            meter,
+            "seismic_data.earthscope.client.no_data",
+            "Number of 204 responses returned from Earthscope",
+            "{response}",
+            ::observe<&MetricsSingleton::getEarthscope204ResponseCounts>);
 }
 
 void recordClientRequestDuration(const std::string &route,
