@@ -347,9 +347,9 @@ void createMeters(const ::ProgramOptions &options)
     cache204HitCounter
         = ::makeInt64Counter( 
              meter,
-             "seismic_data.earthscope.grpc.server.no_data_cache_hit_rejections",
-             "Amount of requests rejected because they are duplicates of previous 204 requests",
-             "{request}",
+             "seismic_data.earthscope.grpc.server.no_data_cache_hits",
+             "Number of streams answered from the no-data cache instead of EarthScope",
+             "{stream}",
              ::observe<&MetricsSingleton::get204CacheHitCount>);
 
  
