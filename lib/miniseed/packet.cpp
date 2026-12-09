@@ -377,6 +377,7 @@ Packet::extract(const std::string &payload,
 bool Packet::isComplete(const std::string &payload) noexcept
 {
     if (payload.empty()){return false;}
+    // NOLINTNEXTLINE(misc-const-correctness)
     MS3Record *record = msr3_init(nullptr);
     if (record == nullptr){return false;}
     const auto *buffer = payload.data();
