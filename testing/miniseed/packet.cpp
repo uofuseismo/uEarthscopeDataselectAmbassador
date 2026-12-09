@@ -491,3 +491,56 @@ TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet messages and copies
              == reference.SerializeAsString());
     }
 }
+
+TEST_CASE("UEarthscopeDataselectAmbassador::MiniSEED::Packet isComplete",
+          "[miniseed][packet][isComplete]")
+{
+    const auto threeStations = readFile(dataDirectory/"uuThreeStations.mseed");
+
+    SECTION("whole payloads")
+    {
+        // miniSEED 2 from EarthScope and miniSEED 3 from libmseed
+        REQUIRE(Packet::isComplete(threeStations));
+        REQUIRE(Packet::isComplete(readFile(dataDirectory/"uuMissingChannel.mseed")));
+        REQUIRE(Packet::isComplete(packMiniSEED(std::vector<int32_t>{1, 2, 3},
+                                                'i', DE_INT32, 100)));
+    }
+
+    SECTION("a payload cut inside its last record")
+    {
+        auto payload = threeStations;
+        payload.resize(payload.size() - 100);
+        REQUIRE_FALSE(Packet::isComplete(payload));
+    }
+
+    SECTION("a tail too short to be a record")
+    {
+        auto payload = threeStations;
+        payload.append(threeStations.substr(0, MINRECLEN - 1));
+        REQUIRE_FALSE(Packet::isComplete(payload));
+    }
+
+    SECTION("a payload cut on a record boundary is complete")
+    {
+        // Records here are 512 bytes; losing whole records can't be seen
+        REQUIRE(threeStations.size() % 512 == 0);
+        REQUIRE(Packet::isComplete(threeStations.substr(0, 512)));
+    }
+
+    SECTION("empty and garbage payloads")
+    {
+        REQUIRE_FALSE(Packet::isComplete(std::string {}));
+        REQUIRE_FALSE(Packet::isComplete(std::string(1024, 'x')));
+        auto payload = threeStations;
+        payload.append(std::string(512, 'x'));
+        REQUIRE_FALSE(Packet::isComplete(payload));
+    }
+
+    SECTION("a miniSEED 3 record with a bad CRC")
+    {
+        auto payload = packMiniSEED(std::vector<int32_t>{1, 2, 3},
+                                    'i', DE_INT32, 100);
+        payload.back() = static_cast<char> (payload.back() ^ 0x01);
+        REQUIRE_FALSE(Packet::isComplete(payload));
+    }
+}

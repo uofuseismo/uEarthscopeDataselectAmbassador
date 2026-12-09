@@ -779,10 +779,57 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataService - no data cache",
         fixture.upstream.setResponse(503, "Busy");
         REQUIRE(fixture.call(threeStations()).status.error_code()
              == grpc::StatusCode::UNAVAILABLE);
+        REQUIRE(fixture.upstream.requests() == 2); // The client retries a 503
         fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
         requireStreams(fixture.call(threeStations()), ALL_THREE);
-        REQUIRE(fixture.upstream.requests() == 2);
+        REQUIRE(fixture.upstream.requests() == 3);
         REQUIRE(metrics.get204CacheHitCount() == 0);
     }
     metrics.resetMetrics();
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataService - upstream retry",
+          "[grpc][dataService][retry]")
+{
+    // The client retries before the reactor streams anything, so the caller
+    // never sees the bad first attempt
+    using Delivery = Testing::ScriptedServer::Delivery;
+    Fixture fixture;
+    const auto good = readFixture("uuThreeStations.mseed");
+    fixture.upstream.setResponse(200, good);
+
+    SECTION("A truncated first payload")
+    {
+        fixture.upstream.enqueue(200, good.substr(0, good.size() - 100));
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        REQUIRE(fixture.upstream.requests() == 2);
+    }
+
+    SECTION("A dropped first connection")
+    {
+        fixture.upstream.enqueue(200, good, Delivery::CutBody);
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        REQUIRE(fixture.upstream.requests() == 2);
+    }
+
+    SECTION("A payload truncated twice is passed on with what survived")
+    {
+        // By design (no end-time heuristic) a stream that still has whole
+        // records is SUCCESS; INCOMPLETE_DATA is only for a stream with none
+        const auto full = fixture.call(threeStations());
+        fixture.upstream.setResponse(200, good.substr(0, good.size() - 100));
+        const auto cut = fixture.call(threeStations());
+        requireStreams(cut, ALL_THREE);
+        int fewer{0};
+        for (size_t i = 0; i < cut.responses.size(); ++i)
+        {
+            if (cut.responses[i].stream().packets_size() <
+                full.responses[i].stream().packets_size())
+            {
+                ++fewer;
+            }
+        }
+        REQUIRE(fewer == 1);
+        REQUIRE(fixture.upstream.requests() == 3);
+    }
 }

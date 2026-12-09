@@ -374,3 +374,29 @@ Packet::extract(const std::string &payload,
     return Packet::Extraction{std::move(packets), payloadTruncated};
 }
 
+bool Packet::isComplete(const std::string &payload) noexcept
+{
+    if (payload.empty()){return false;}
+    MS3Record *record = msr3_init(nullptr);
+    if (record == nullptr){return false;}
+    const auto *buffer = payload.data();
+    const auto bufferLength = static_cast<uint64_t> (payload.size());
+    uint64_t offset{0};
+    bool complete{true};
+    while (offset < bufferLength)
+    {
+        // A tail too short to be a record means the last one was cut
+        if (bufferLength - offset < MINRECLEN){complete = false; break;}
+        constexpr uint32_t parseFlags{MSF_ATENDOFFILE | MSF_VALIDATECRC};
+        constexpr int8_t verbose{0};
+        if (msr3_parse_next(buffer, bufferLength, &offset,
+                            &record, parseFlags, verbose) != 0)
+        {
+            complete = false; // > 0 is cut short, < 0 is corrupt
+            break;
+        }
+        offset = offset + record->reclen;
+    }
+    msr3_free(&record);
+    return complete;
+}

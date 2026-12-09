@@ -80,6 +80,11 @@ public:
     [[nodiscard]] static auto extract(const std::string &payload,
                                       const Selection &selection) -> std::expected<Extraction, ExtractError>;
 
+    /// @result True if the payload is a whole number of valid miniSEED records.
+    /// @note An empty payload is not complete.
+    /// @note This is relatively quick to run as only headers are
+    ///       scrutinized and no data is unpacked .
+    [[nodiscard]] static bool isComplete(const std::string &payload) noexcept;
 
     /// @brief Destructor.
     ~Packet();

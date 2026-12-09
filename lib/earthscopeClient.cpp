@@ -17,9 +17,32 @@
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/request.hpp"
+#include "uEarthscopeDataselectAmbassador/miniseed/packet.hpp"
 #include "curl.hpp"
 
 using namespace UEarthscopeDataselectAmbassador;
+
+namespace
+{
+/// @result True if one more attempt could plausibly do better.
+[[nodiscard]] bool isRetryable(const EarthscopeClient::Response &response)
+{
+    // CloudFront/origin hiccups; never 429 (the quota won't reset in time)
+    if (response.status == 502 ||
+        response.status == 503 ||
+        response.status == 504)
+    {
+        return true;
+    }
+    // A 200 of miniSEED that doesn't parse to the end was cut or corrupted
+    if (response.status == 200 &&
+        response.contentType.starts_with("application/vnd.fdsn.mseed"))
+    {
+        return !MiniSEED::Packet::isComplete(response.payload);
+    }
+    return false;
+}
+}
 
 class EarthscopeClient::EarthscopeClientImpl
 {
@@ -131,19 +154,36 @@ public:
                            "Earthscope rejected our credentials ({})",
                            response.status);
                     }
+                    if (attempt < maximumAttempts && ::isRetryable(response))
+                    {
+                        SPDLOG_LOGGER_WARN(mLogger,
+                           "Earthscope GET returned an unusable {} ({} bytes); will retry",
+                           response.status, response.payload.size());
+                        continue;
+                    }
                     metrics.incrementBytesDownloadedCounter(
                         response.payload.size());
                     return std::move(response);
                 }
                 else
                 {
-                    // Quick check on timeout and retry
-                    if (curlResponse.error() == CURLHandle::Error::TimedOut &&
+                    if ((curlResponse.error() == CURLHandle::Error::TimedOut ||
+                         curlResponse.error() ==
+                            CURLHandle::Error::ConnectionFailed) &&
                         attempt < maximumAttempts)
                     {
-                        SPDLOG_LOGGER_WARN(
-                            mLogger,
-                            "Earthscope GET request timed out; will retry");
+                        if (curlResponse.error() == CURLHandle::Error::TimedOut)
+                        {
+                            SPDLOG_LOGGER_WARN(
+                                mLogger,
+                               "Earthscope GET request timed out; will retry");
+                        }
+                        else
+                        {
+                            SPDLOG_LOGGER_WARN(
+                                mLogger,
+                               "Earthscope GET connection failed; will retry");
+                        }
                         continue;
                     }
                     // Okay handle the error
@@ -225,6 +265,13 @@ public:
                         SPDLOG_LOGGER_CRITICAL(mLogger,
                            "Earthscope rejected our credentials ({})",
                            response.status);
+                    }
+                    if (attempt < maximumAttempts && ::isRetryable(response))
+                    {   
+                        SPDLOG_LOGGER_WARN(mLogger,
+                           "Earthscope POST returned an unusable {} ({} bytes); will retry",
+                           response.status, response.payload.size());
+                        continue;
                     }   
                     metrics.incrementBytesDownloadedCounter(
                         response.payload.size());
@@ -233,12 +280,23 @@ public:
                 else
                 {
                     // Quick check on timeout and retry
-                    if (curlResponse.error() == CURLHandle::Error::TimedOut &&
+                    if ((curlResponse.error() == CURLHandle::Error::TimedOut ||
+                         curlResponse.error() ==
+                            CURLHandle::Error::ConnectionFailed) &&
                         attempt < maximumAttempts)
                     {
-                        SPDLOG_LOGGER_WARN(
-                            mLogger,
-                            "Earthscope POST request timed out; will retry");
+                        if (curlResponse.error() == CURLHandle::Error::TimedOut)
+                        {
+                            SPDLOG_LOGGER_WARN(
+                                mLogger,
+                               "Earthscope POST request timed out; will retry");
+                        }
+                        else
+                        {
+                            SPDLOG_LOGGER_WARN(
+                                mLogger,
+                               "Earthscope POST connection failed; will retry");
+                        }
                         continue;
                     }
                     // Okay handle the error

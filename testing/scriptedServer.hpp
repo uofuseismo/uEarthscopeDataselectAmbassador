@@ -5,6 +5,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <cerrno>
 #include <cstdint>
 #include <mutex>
@@ -92,6 +93,23 @@ public:
         const std::scoped_lock lock{mMutex};
         mStatus = status;
         mBody = std::move(body);
+    }
+
+    /// @brief How a scripted answer is delivered.
+    enum class Delivery
+    {
+        Respond,           /*!< The whole response. */
+        CloseWithoutReply, /*!< Hang up after reading the request. */
+        CutBody            /*!< Promise the whole body, send half, hang up. */
+    };
+
+    /// @brief The next request gets this answer instead of the default;
+    ///        queued answers are used in order, one per request.
+    void enqueue(const int status, std::string body,
+                 const Delivery delivery = Delivery::Respond)
+    {
+        const std::scoped_lock lock{mMutex};
+        mScript.push_back(Scripted {status, std::move(body), delivery});
     }
 
     /// @brief Read requests but don't answer them until release().
@@ -244,6 +262,7 @@ private:
         }
         int status{200};
         std::string body;
+        Delivery delivery{Delivery::Respond};
         {
         std::unique_lock lock{mMutex};
         mLastBody = request.substr(headerEnd, bodyLength);
@@ -260,8 +279,21 @@ private:
         }
         status = mStatus;
         body = mBody;
+        if (!mScript.empty())
+        {
+            status = mScript.front().status;
+            body = std::move(mScript.front().body);
+            delivery = mScript.front().delivery;
+            mScript.pop_front();
         }
-        const std::string response
+        }
+        if (delivery == Delivery::CloseWithoutReply)
+        {
+            --mActive;
+            ::close(client);
+            return;
+        }
+        std::string response
         {
             "HTTP/1.1 " + std::to_string(status) + " Scripted\r\n"
             "Content-Type: application/vnd.fdsn.mseed\r\n"
@@ -269,6 +301,10 @@ private:
             "Connection: close\r\n"
             "\r\n" + body
         };
+        if (delivery == Delivery::CutBody)
+        {
+            response.resize(response.size() - body.size()/2);
+        }
         size_t sent{0};
         while (sent < response.size())
         {
@@ -281,7 +317,14 @@ private:
         ::close(client);
     }
 
+    struct Scripted
+    {
+        int status;
+        std::string body;
+        Delivery delivery;
+    };
     std::jthread mAcceptThread;
+    std::deque<Scripted> mScript;
     mutable std::mutex mMutex;
     std::condition_variable mCondition;
     std::vector<std::jthread> mHandlers;

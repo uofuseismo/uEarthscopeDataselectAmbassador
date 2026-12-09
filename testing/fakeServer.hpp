@@ -176,9 +176,11 @@ private:
             const std::scoped_lock lock{mMutex};
             mLastRequest = std::move(recorded);
         }
+        // PAYLOAD isn't miniSEED, so don't label it as such or the client
+        // will (rightly) retry it as a corrupt payload
         const std::string response{
             "HTTP/1.1 200 OK\r\n"
-            "Content-Type: application/vnd.fdsn.mseed\r\n"
+            "Content-Type: application/octet-stream\r\n"
             "Content-Length: 4\r\n"
             "Connection: close\r\n"
             "\r\n" + std::string {PAYLOAD}};

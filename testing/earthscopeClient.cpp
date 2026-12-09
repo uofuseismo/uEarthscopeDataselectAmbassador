@@ -1,8 +1,13 @@
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <stdexcept>
 #include <stop_token>
 #include <thread>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -38,6 +43,14 @@ namespace
     return BulkRequest{"quality=B\n"
                        "IU ANMO 00 BHZ 2024-01-01T00:00:00 2024-01-01T00:10:00\n"
                        "UU CTU 01 HHZ 2024-01-01T00:00:00 2024-01-01T00:10:00\n"};
+}
+
+[[nodiscard]] std::string readFile(const std::filesystem::path &path)
+{
+    std::ifstream file{path, std::ios::binary};
+    if (!file){throw std::runtime_error("Could not open " + path.string());}
+    return {std::istreambuf_iterator<char> {file},
+            std::istreambuf_iterator<char> {}};
 }
 
 [[nodiscard]] Request makeRequest()
@@ -298,7 +311,10 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - unauthorized metr
     const auto status = GENERATE(200, 401, 403);
     const bool isGet = GENERATE(true, false);
     Testing::ScriptedServer upstream;
-    upstream.setResponse(status, "");
+    // A 200 has to be real miniSEED or the client retries it
+    upstream.setResponse(status, status == 200 ?
+                         readFile(std::filesystem::path {TESTING_DATA_DIRECTORY}
+                                  /"uuThreeStations.mseed") : "");
     const CURLGlobal curlGlobal;
     auto options = makeOptions();
     options.setEndpoint(upstream.endpoint());
@@ -314,5 +330,96 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - unauthorized metr
     REQUIRE(result->status == status);
     REQUIRE(upstream.requests() == 1);
     REQUIRE(metrics.getClientUnauthorizedCounts() == (status == 200 ? 0 : 1));
+    metrics.resetMetrics();
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - retries",
+          "[client][retry]")
+{
+    using Delivery = Testing::ScriptedServer::Delivery;
+    const auto good = readFile(std::filesystem::path {TESTING_DATA_DIRECTORY}
+                              /"uuThreeStations.mseed");
+    Testing::ScriptedServer upstream;
+    upstream.setResponse(200, good);
+    const CURLGlobal curlGlobal;
+    auto options = makeOptions();
+    options.setEndpoint(upstream.endpoint());
+    options.setAccessToken("fake.jwt.token");
+    const EarthscopeClient client{options, curlGlobal, nullptr};
+    auto &metrics = Metrics::MetricsSingleton::getInstance();
+    metrics.resetMetrics();
+    const bool isGet = GENERATE(true, false);
+    const auto fetch = [&]
+    {
+        return isGet ? client.get(makeRequest()) : client.post(makeBulkRequest());
+    };
+
+    SECTION("One bad first attempt is retried and the second is returned")
+    {
+        auto truncated = good;
+        truncated.resize(truncated.size() - 100);
+        const auto [status, body, delivery] = GENERATE_COPY(
+            std::tuple {502, std::string {"Bad gateway"}, Delivery::Respond},
+            std::tuple {503, std::string {"Busy"}, Delivery::Respond},
+            std::tuple {504, std::string {"Gateway timeout"}, Delivery::Respond},
+            std::tuple {200, truncated, Delivery::Respond},
+            std::tuple {200, good, Delivery::CutBody},
+            std::tuple {200, good, Delivery::CloseWithoutReply});
+        upstream.enqueue(status, body, delivery);
+        const auto result = fetch();
+        INFO((isGet ? "GET " : "POST ") << status << " "
+             << static_cast<int> (delivery));
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(result->payload == good);
+        REQUIRE(upstream.requests() == 2);
+        REQUIRE(metrics.getEarthscopeRequestsCount() == 2);
+        REQUIRE(metrics.getEarthscopeRetriesCount() == 1);
+    }
+
+    SECTION("Only one retry; the second answer stands")
+    {
+        upstream.enqueue(503, "Busy");
+        upstream.enqueue(503, "Still busy");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 503);
+        REQUIRE(upstream.requests() == 2);
+        REQUIRE(metrics.getEarthscopeRetriesCount() == 1);
+    }
+
+    SECTION("A still truncated second attempt is passed on")
+    {
+        auto truncated = good;
+        truncated.resize(truncated.size() - 100);
+        upstream.setResponse(200, truncated);
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(result->payload == truncated);
+        REQUIRE(upstream.requests() == 2);
+    }
+
+    SECTION("Answers that a retry won't fix are returned at once")
+    {
+        const auto status = GENERATE(204, 400, 404, 413, 429, 500);
+        upstream.setResponse(status, "");
+        const auto result = fetch();
+        INFO((isGet ? "GET " : "POST ") << status);
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == status);
+        REQUIRE(upstream.requests() == 1);
+        REQUIRE(metrics.getEarthscopeRetriesCount() == 0);
+    }
+
+    SECTION("Garbage labelled miniSEED is retried once, then passed on")
+    {
+        // The fake always says application/vnd.fdsn.mseed
+        upstream.setResponse(200, "not miniSEED");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->payload == "not miniSEED");
+        REQUIRE(upstream.requests() == 2);
+    }
     metrics.resetMetrics();
 }
