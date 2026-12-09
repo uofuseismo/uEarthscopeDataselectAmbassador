@@ -576,7 +576,7 @@ int main(int argc, char *argv[])
             return EXIT_FAILURE;
         }
         SPDLOG_LOGGER_INFO(consoleLogger, "Finished running Crow");
-        //UEarthscopeDataselectAmbassador::Metrics::cleanup();
+        UEarthscopeDataselectAmbassador::Metrics::cleanup();
         UEarthscopeDataselectAmbassador::Logger::cleanup();
         return EXIT_SUCCESS;
     }
