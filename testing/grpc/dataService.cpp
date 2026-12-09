@@ -1,10 +1,14 @@
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <future>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -28,6 +32,7 @@
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueue.hpp"
 #include "uEarthscopeDataselectAmbassador/requestQueueOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/grpc/dataService.hpp"
@@ -99,6 +104,8 @@ struct Settings
     int queueCapacity{8};
     int requestsInFlight{2};
     std::optional<int> requestsPerSecond{std::nullopt};
+    std::function<void (const std::string &, const std::chrono::nanoseconds &)>
+        routeDurationCallback{nullptr};
 };
 
 class InterceptorFactory :
@@ -140,6 +147,11 @@ public:
         {
             serviceOptions.setMaximumRequestsPerSecond(
                 *settings.requestsPerSecond);
+        }
+        if (settings.routeDurationCallback)
+        {
+            serviceOptions.setRouteDurationCallback(
+                settings.routeDurationCallback);
         }
         mService = std::make_unique<GRPC::DataService>
                    (serviceOptions, mQueue, nullptr);
@@ -251,6 +263,27 @@ const std::vector<std::pair<std::string, Code::ReturnCode>> ALL_THREE
     {"CTU",  Code::RETURN_CODE_SUCCESS},
     {"BMUT", Code::RETURN_CODE_SUCCESS}
 };
+
+/// @result The route's count in a per-route counter map (0 if absent).
+[[nodiscard]] int64_t routeCount(const std::map<std::string, int64_t> &counters)
+{
+    const auto it = counters.find("GetStreams");
+    return it == counters.end() ? 0 : it->second;
+}
+
+/// @brief OnDone runs after the client already has its status, so poll.
+template<typename Condition>
+[[nodiscard]] bool eventually(Condition &&condition)
+{
+    const auto deadline
+        = std::chrono::steady_clock::now() + std::chrono::seconds {3};
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (condition()){return true;}
+        std::this_thread::sleep_for(std::chrono::milliseconds {5});
+    }
+    return condition();
+}
 
 }
 
@@ -495,4 +528,144 @@ TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataService - shutdown",
     const auto result = inFlight.get();
     INFO(result.status.error_message());
     REQUIRE_FALSE(result.status.ok());
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataService - metrics",
+          "[grpc][dataService][metrics]")
+{
+    auto &metrics = Metrics::MetricsSingleton::getInstance();
+    metrics.resetMetrics();
+    const auto successes = [&]{ return routeCount(metrics.getSuccessCounters()); };
+    const auto clientErrors
+        = [&]{ return routeCount(metrics.getClientErrorCounters()); };
+    const auto serverErrors
+        = [&]{ return routeCount(metrics.getServerErrorCounters()); };
+
+    SECTION("Each RPC is counted once by outcome")
+    {
+        Fixture fixture;
+        fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        REQUIRE(fixture.call(UAPI::GetStreamsRequest {}).status.error_code()
+             == grpc::StatusCode::INVALID_ARGUMENT);
+        fixture.upstream.setResponse(500, "Upstream error body");
+        REQUIRE(fixture.call(threeStations()).status.error_code()
+             == grpc::StatusCode::UNAVAILABLE);
+        REQUIRE(eventually([&]
+        {
+            return successes() == 1 && clientErrors() == 1 && serverErrors() == 1;
+        }));
+        REQUIRE(metrics.getRateLimitedRequestsCount() == 0);
+        // A caller's problems are not our EarthScope credentials' problems
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 0);
+    }
+
+    SECTION("Only successful RPCs report a duration")
+    {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, std::chrono::nanoseconds>> durations;
+        Fixture fixture{Settings
+        {
+            .routeDurationCallback = [&](const std::string &route,
+                                         const std::chrono::nanoseconds &duration)
+            {
+                const std::scoped_lock lock{mutex};
+                durations.emplace_back(route, duration);
+            }
+        }};
+        fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
+        const auto start = std::chrono::steady_clock::now();
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        const auto upperBound = std::chrono::steady_clock::now() - start;
+        REQUIRE(fixture.call(UAPI::GetStreamsRequest {}).status.error_code()
+             == grpc::StatusCode::INVALID_ARGUMENT);
+        fixture.upstream.setResponse(500, "Upstream error body");
+        REQUIRE(fixture.call(threeStations()).status.error_code()
+             == grpc::StatusCode::UNAVAILABLE);
+        REQUIRE(eventually([&]
+        {
+            return successes() == 1 && clientErrors() == 1 && serverErrors() == 1;
+        }));
+        const std::scoped_lock lock{mutex};
+        REQUIRE(durations.size() == 1);
+        REQUIRE(durations.front().first == "GetStreams");
+        REQUIRE(durations.front().second > std::chrono::nanoseconds::zero());
+        // OnDone can trail the client's Finish by a little
+        REQUIRE(durations.front().second < upperBound + std::chrono::seconds {1});
+    }
+
+    SECTION("EarthScope rejecting our credentials is a server error")
+    {
+        Fixture fixture;
+        fixture.upstream.setResponse(401, "Unauthorized");
+        REQUIRE(fixture.call(threeStations()).status.error_code()
+             == grpc::StatusCode::INTERNAL);
+        REQUIRE(eventually([&]{ return serverErrors() == 1; }));
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 1);
+        REQUIRE(clientErrors() == 0);
+    }
+
+    SECTION("A rate-limited RPC is a client error and a rate-limit rejection")
+    {
+        Fixture fixture{Settings {.requestsPerSecond = 1}};
+        fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
+        requireStreams(fixture.call(threeStations()), ALL_THREE);
+        REQUIRE(fixture.call(threeStations()).status.error_code()
+             == grpc::StatusCode::RESOURCE_EXHAUSTED);
+        REQUIRE(eventually([&]
+        {
+            return successes() == 1 && clientErrors() == 1;
+        }));
+        REQUIRE(metrics.getRateLimitedRequestsCount() == 1);
+        REQUIRE(serverErrors() == 0);
+    }
+
+    SECTION("A queued RPC cancelled by the caller is counted as cancelled once")
+    {
+        Fixture fixture{Settings {.queueCapacity = 4, .requestsInFlight = 1}};
+        fixture.upstream.setResponse(200, readFixture("uuThreeStations.mseed"));
+        fixture.upstream.hold();
+        auto inFlight = fixture.callAsync(threeStations());
+        REQUIRE(fixture.upstream.waitForActive(1));
+        grpc::ClientContext context;
+        auto queued = std::async(std::launch::async, [&]
+        {
+            return fixture.call(context, threeStations());
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds {250});
+        context.TryCancel();
+        REQUIRE(queued.get().status.error_code() == grpc::StatusCode::CANCELLED);
+        fixture.upstream.release();
+        requireStreams(inFlight.get(), ALL_THREE);
+        REQUIRE(eventually([&]
+        {
+            return successes() == 1 && clientErrors() == 1;
+        }));
+        REQUIRE(metrics.getNumberOfCancelledRequests() == 1);
+        REQUIRE(serverErrors() == 0);
+    }
+    metrics.resetMetrics();
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::GRPC::DataServiceOptions - route duration callback",
+          "[grpc][dataServiceOptions]")
+{
+    GRPC::DataServiceOptions options;
+    // The default is a callable no-op, so the reactor never checks it
+    const auto defaultCallback = options.getRouteDurationCallback();
+    REQUIRE(static_cast<bool> (defaultCallback));
+    REQUIRE_NOTHROW(defaultCallback("GetStreams", std::chrono::seconds {1}));
+
+    REQUIRE_THROWS_AS(options.setRouteDurationCallback({}),
+                      std::invalid_argument);
+    REQUIRE(static_cast<bool> (options.getRouteDurationCallback()));
+
+    int calls{0};
+    options.setRouteDurationCallback(
+        [&calls](const std::string &, const std::chrono::nanoseconds &)
+        {
+            ++calls;
+        });
+    options.getRouteDurationCallback()("GetStreams", std::chrono::seconds {1});
+    REQUIRE(calls == 1);
 }

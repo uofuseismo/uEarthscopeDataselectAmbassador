@@ -509,7 +509,7 @@ void createMeters(const ::ProgramOptions &options)
         throw std::runtime_error("Provider is null");
     }
     auto meter = provider->GetMeter(options.applicationName, "1.2.0");
-    if (meter == nullptr){std::runtime_error("Meter is null");}
+    if (meter == nullptr){throw std::runtime_error("Meter is null");}
 
     // 200 counts (all routes)
     serverSuccessCounter

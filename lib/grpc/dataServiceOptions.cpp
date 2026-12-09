@@ -1,3 +1,5 @@
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -13,6 +15,11 @@ public:
     std::optional<std::string> mAccessToken{std::nullopt};
     int mMaximumStreamingResponseMessageSizeInBytes{4194304};
     std::optional<int> mMaximumRequestsPerSecond{std::nullopt};
+    std::function<void (const std::string &, const std::chrono::nanoseconds &)> 
+       mRouteDurationCallback
+    {
+        [](const std::string &, const std::chrono::nanoseconds &) {}
+    };
 }; 
 
 /// Constructor
@@ -100,4 +107,23 @@ std::optional<std::string> DataServiceOptions::getAccessToken() const noexcept
 {
     return pImpl->mAccessToken;
 }
+
+/// Route duration
+void DataServiceOptions::setRouteDurationCallback(
+    const std::function<void (const std::string &, const std::chrono::nanoseconds &)>
+       &callback)
+{
+    if (!callback)
+    {
+        throw std::invalid_argument("Route duration callback is empty");
+    }
+    pImpl->mRouteDurationCallback = callback;
+}
+
+std::function<void (const std::string &, const std::chrono::nanoseconds &)> 
+DataServiceOptions::getRouteDurationCallback() const noexcept
+{
+    return pImpl->mRouteDurationCallback;
+}
+
 

@@ -4,13 +4,17 @@
 #include <thread>
 #include <string>
 #include <utility>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "uEarthscopeDataselectAmbassador/bulkRequest.hpp"
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "fakeServer.hpp"
+#include "scriptedServer.hpp"
 
 using namespace UEarthscopeDataselectAmbassador;
 
@@ -285,4 +289,30 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - cancellation",
         REQUIRE(result.has_value());
         REQUIRE(result->payload == FakeServer::PAYLOAD);
     }
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - unauthorized metric",
+          "[client][metrics]")
+{
+    // Counted here, in the library, so the HTTP and gRPC servers both see it
+    const auto status = GENERATE(200, 401, 403);
+    const bool isGet = GENERATE(true, false);
+    Testing::ScriptedServer upstream;
+    upstream.setResponse(status, "");
+    const CURLGlobal curlGlobal;
+    auto options = makeOptions();
+    options.setEndpoint(upstream.endpoint());
+    options.setAccessToken("fake.jwt.token");
+    const EarthscopeClient client{options, curlGlobal, nullptr};
+
+    auto &metrics = Metrics::MetricsSingleton::getInstance();
+    metrics.resetMetrics();
+    const auto result = isGet ? client.get(makeRequest())
+                              : client.post(makeBulkRequest());
+    INFO((isGet ? "GET " : "POST ") << status);
+    REQUIRE(result.has_value());
+    REQUIRE(result->status == status);
+    REQUIRE(upstream.requests() == 1);
+    REQUIRE(metrics.getClientUnauthorizedCounts() == (status == 200 ? 0 : 1));
+    metrics.resetMetrics();
 }

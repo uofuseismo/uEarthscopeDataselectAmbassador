@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <csignal>
 #include <filesystem>
@@ -77,6 +78,13 @@ public:
             dataServiceOptions.setMaximumRequestsPerSecond(
                 mOptions.maximumRequestsPerSecond);
         }
+        dataServiceOptions.setRouteDurationCallback(
+            [](const std::string &route,
+               const std::chrono::nanoseconds &duration)
+        {
+            UEarthscopeDataselectAmbassador::Metrics::
+               recordClientRequestDuration(route, duration);
+        });
         auto accessToken = mOptions.grpcServerOptions.getAccessToken();
         if (accessToken != std::nullopt)
         {
@@ -179,6 +187,33 @@ public:
         auto now = std::chrono::steady_clock::now();
         if (now - mLastReport < mOptions.printSummaryInterval){return;}
         mLastReport = now;
+
+        auto &metrics
+            = UEarthscopeDataselectAmbassador::
+              Metrics::MetricsSingleton::getInstance();
+
+        int64_t successCounts{0};
+        for (const auto &item : metrics.getSuccessCounters())
+        {
+            successCounts = successCounts + item.second;
+        }
+        
+        int64_t clientErrorCounts{0};
+        for (const auto &item : metrics.getClientErrorCounters())
+        {
+            clientErrorCounts = clientErrorCounts + item.second;
+        }        
+
+        auto bytesDownloaded = metrics.getBytesDownloadedCount();
+
+        SPDLOG_LOGGER_INFO(mLogger,
+            "{} successful requests, {} client errors, {} bytes downloaded since last report",
+            successCounts - mLastSuccessCounts,
+            clientErrorCounts - mLastClientErrorCounts,
+            bytesDownloaded - mLastBytesDownloadedCount); 
+        mLastSuccessCounts = successCounts;
+        mLastClientErrorCounts = clientErrorCounts;
+        mLastBytesDownloadedCount = bytesDownloaded;
     }
 
 
@@ -258,6 +293,9 @@ public:
     std::atomic<bool> mKeepRunning{true};
     bool mStopRequested{false};
     std::atomic<bool> mAlreadyStopped{false};
+    int64_t mLastSuccessCounts{0};
+    int64_t mLastClientErrorCounts{0};
+    int64_t mLastBytesDownloadedCount{0};
     bool mIsRunning{false};
 };
 
@@ -330,7 +368,7 @@ int main(int argc, char *argv[])
     try 
     {   
         Metrics::initialize(programOptions);
-        //Metrics::createMeters(programOptions);
+        Metrics::createMeters(programOptions);
     }
     catch (const std::exception &e) 
     {

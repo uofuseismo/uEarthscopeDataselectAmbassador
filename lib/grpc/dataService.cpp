@@ -228,17 +228,25 @@ grpc::ServerWriteReactor
                 const UAPIV1::GetStreamsRequest &request,
                 RequestQueue &client,
                 RateLimiter *rateLimiter,
-                const std::optional<std::string> &accessToken,
-                const size_t maximumResponseMessageSize,
+                const DataServiceOptions &options,
                 std::shared_ptr<spdlog::logger> logger) :
             mLogger(std::move(logger)),
-            mMaximumResponseMessageSize(maximumResponseMessageSize)
+            mOnSuccessDurationCallback
+            {
+                options.getRouteDurationCallback()
+            },
+            mMaximumResponseMessageSize
+            (
+                options.getMaximumStreamingResponseMessageSizeInBytes()
+            )
         {
             if (rateLimiter != nullptr)
             {
                 if (rateLimiter->rateExceeded())
                 {
-                    Finish({grpc::StatusCode::RESOURCE_EXHAUSTED,
+                    auto &metrics = Metrics::MetricsSingleton::getInstance();
+                    metrics.incrementRateLimitedRequests();
+                    finish({grpc::StatusCode::RESOURCE_EXHAUSTED,
                             "Rate limit exceeded - try again later"});
                     return;
                 }
@@ -246,6 +254,7 @@ grpc::ServerWriteReactor
             mRequestIdentifier = GRPC::toRequestIdentifier(*context);
 
             // Check the client's token
+            auto accessToken = options.getAccessToken();
             if (accessToken != std::nullopt)
             {
                 if (!::validateClient(context, *accessToken))
@@ -253,7 +262,7 @@ grpc::ServerWriteReactor
                     SPDLOG_LOGGER_WARN(mLogger,
                                        "{} rejected - invalid token",
                                        mRequestIdentifier);
-                    Finish({grpc::StatusCode::UNAUTHENTICATED,
+                    finish({grpc::StatusCode::UNAUTHENTICATED,
                              "Invalid access token"});
                     return;
                 }
@@ -267,7 +276,7 @@ grpc::ServerWriteReactor
                 SPDLOG_LOGGER_DEBUG(mLogger,
                                     "{} provided request with no streams",
                                     mRequestIdentifier);
-                Finish({grpc::StatusCode::INVALID_ARGUMENT,
+                finish({grpc::StatusCode::INVALID_ARGUMENT,
                         "Invalid request - no streams requested"});
                 return;
             }
@@ -296,7 +305,7 @@ grpc::ServerWriteReactor
                     SPDLOG_LOGGER_WARN(mLogger,
                                        "{} request is invalid because {}",
                                        mRequestIdentifier, reason);
-                    Finish({grpc::StatusCode::INVALID_ARGUMENT, reason});
+                    finish({grpc::StatusCode::INVALID_ARGUMENT, reason});
                     return;
                 }
                 catch (const std::exception &e)
@@ -305,7 +314,7 @@ grpc::ServerWriteReactor
                         mLogger,
                         "Failed to unpack request for {} because {}",
                         mRequestIdentifier, e.what());
-                    Finish({grpc::StatusCode::INTERNAL,
+                    finish({grpc::StatusCode::INTERNAL,
                             "Server error - contact maintainer"});
                     return;
                 }
@@ -322,7 +331,7 @@ grpc::ServerWriteReactor
                 SPDLOG_LOGGER_WARN(mLogger,
                                    "{} request is invalid because {}",
                                    mRequestIdentifier, e.what());
-                Finish({grpc::StatusCode::INVALID_ARGUMENT, e.what()});
+                finish({grpc::StatusCode::INVALID_ARGUMENT, e.what()});
                 return;
             }
             catch (const std::exception &e)
@@ -331,7 +340,7 @@ grpc::ServerWriteReactor
                     mLogger,
                     "Failed to package bulk request for {} because {}",
                     mRequestIdentifier, e.what());
-                Finish({grpc::StatusCode::INTERNAL,
+                finish({grpc::StatusCode::INTERNAL,
                         "Server error - contact maintainer"});
                 return;
             }
@@ -346,7 +355,7 @@ grpc::ServerWriteReactor
                                 });
             if (!enqueued)
             {
-                Finish({grpc::StatusCode::RESOURCE_EXHAUSTED,
+                finish({grpc::StatusCode::RESOURCE_EXHAUSTED,
                         "Server saturated in requests - try again in bit"});
             }
         }
@@ -359,14 +368,42 @@ grpc::ServerWriteReactor
                                     "{} RPC completed", mRouteName);
             }
             auto &metrics = Metrics::MetricsSingleton::getInstance();
-            if (mSuccess)
+            if (mStatusCode == grpc::StatusCode::OK)
             {
-                metrics.incrementSuccessCounter(mRouteName);
                 const auto endTime = std::chrono::steady_clock::now();
-                auto elapsedTime
-                    = std::chrono::duration<double>
-                      (endTime - mRPCStartTime);
-                //metrics.recordRouteDuration(elapsedTime, mRouteName);
+                const std::chrono::nanoseconds elapsedTime
+                {
+                    endTime - mRPCStartTime
+                };
+                metrics.incrementSuccessCounter(mRouteName);
+                try
+                {
+                    mOnSuccessDurationCallback(mRouteName, elapsedTime); 
+                }
+                catch (const std::exception &e)
+                {
+                    SPDLOG_LOGGER_ERROR(
+                        mLogger,
+                        "Failed to set route duration in {} because {}",
+                        mRouteName, e.what());
+                }
+                catch (...)
+                {
+                    SPDLOG_LOGGER_ERROR(
+                        mLogger,
+                        "Failed to set route duration {}", mRouteName);
+                }
+            }
+            else if (mStatusCode == grpc::StatusCode::INVALID_ARGUMENT ||
+                     mStatusCode == grpc::StatusCode::RESOURCE_EXHAUSTED ||
+                     mStatusCode == grpc::StatusCode::CANCELLED ||
+                     mStatusCode == grpc::StatusCode::UNAUTHENTICATED)
+            {
+                metrics.incrementClientErrorCounter(mRouteName);
+            }
+            else
+            {
+                metrics.incrementServerErrorCounter(mRouteName); 
             }
             delete this;
         }
@@ -387,7 +424,7 @@ grpc::ServerWriteReactor
             {
                 SPDLOG_LOGGER_DEBUG(mLogger,
                                     "{} cancelled", mRequestIdentifier);
-                Finish({grpc::StatusCode::CANCELLED,
+                finish({grpc::StatusCode::CANCELLED,
                         "Failed to write response"});
                 return;
             }
@@ -405,7 +442,6 @@ grpc::ServerWriteReactor
                     // Got them all
                     if (mSelectionIndex == mSelections.size())
                     {
-                        mSuccess = true;
                         SPDLOG_LOGGER_INFO(
                             mLogger,
                             "{} {} returned {} streams ({} without data) in {} messages, {} bytes, {} ms",
@@ -415,7 +451,7 @@ grpc::ServerWriteReactor
                             std::chrono::duration_cast<std::chrono::milliseconds>
                                 (std::chrono::steady_clock::now()
                                 - mRPCStartTime).count());
-                        Finish(grpc::Status::OK);
+                        finish(grpc::Status::OK);
                         return;
                     }
                     // Extract the stream for this selection (200) otherwise
@@ -446,8 +482,6 @@ grpc::ServerWriteReactor
                 mMessagesWritten++;
                 mBytesWritten += response.ByteSizeLong();
                 StartWrite(&response);
-                // Stream the responses 
-                //StartWrite(&mPendingResponses[mPendingResponseIndex++]);
             }
             catch (const std::exception &e)
             {
@@ -455,7 +489,7 @@ grpc::ServerWriteReactor
                     mLogger,
                     "Failed to write responses for {} because {}",
                     mRequestIdentifier, e.what());
-                Finish({grpc::StatusCode::INTERNAL,
+                finish({grpc::StatusCode::INTERNAL,
                         "Server error - contact maintainer"});
             }
         }
@@ -473,7 +507,7 @@ grpc::ServerWriteReactor
             {
                 if (mStopSource.stop_requested())
                 {
-                    Finish({grpc::StatusCode::CANCELLED, "Request cancelled"});
+                    finish({grpc::StatusCode::CANCELLED, "Request cancelled"});
                     return;
                 }
                 // Handle errors up front
@@ -484,7 +518,7 @@ grpc::ServerWriteReactor
                                        "{} failed with {}",
                                        mRequestIdentifier,
                                        status.error_message());
-                    Finish(status);
+                    finish(status);
                     return;
                 }
                 mPayload = std::move(*requestQueueResponse);
@@ -496,11 +530,17 @@ grpc::ServerWriteReactor
                    mLogger,
                    "Failed to build responses for {} because {}",
                    mRequestIdentifier, e.what());
-                Finish(grpc::Status{grpc::StatusCode::INTERNAL,
+                finish(grpc::Status{grpc::StatusCode::INTERNAL,
                                     "Failed to build repsonses"});
             }
         }
        
+        void finish(const grpc::Status &status)
+        {
+            mStatusCode = status.error_code();
+            Finish(status);
+        }
+
         std::shared_ptr<spdlog::logger> mLogger{nullptr};
         const std::string mRouteName{"GetStreams"};
         const std::chrono::time_point<std::chrono::steady_clock> mRPCStartTime
@@ -508,6 +548,7 @@ grpc::ServerWriteReactor
             std::chrono::steady_clock::now()
         };
         EarthscopeClient::Response mEarthscopeResponse;
+        int mStatusCode{grpc::StatusCode::UNKNOWN};
         std::string mRequestIdentifier; 
         EarthscopeClient::Response mPayload;
         std::vector<MiniSEED::Selection> mSelections;
@@ -522,6 +563,10 @@ grpc::ServerWriteReactor
         {
             std::bind(&Reactor::onDataCallback, this, std::placeholders::_1)
         };
+        std::function
+        <
+            void (const std::string &, const std::chrono::nanoseconds &)
+        > mOnSuccessDurationCallback;
         std::stop_source mStopSource;
         size_t mPendingResponseIndex{0};
         size_t mSelectionIndex{0};
@@ -529,15 +574,13 @@ grpc::ServerWriteReactor
         size_t mBytesWritten{0};
         size_t mStreamsWithoutData{0};
         size_t mMaximumResponseMessageSize{4194304 - 65536};
-        bool mSuccess{false};
     };
 
     return new Reactor(context,
                        *request,
                        *pImpl->mClient,
                        pImpl->mRateLimiter.get(),
-                       pImpl->mAccessToken,
-                       pImpl->mMaximumResponseMessageSize,
+                       pImpl->mOptions,
                        pImpl->mLogger);
 }
 

@@ -1,5 +1,6 @@
 #ifndef METRICS_HPP
 #define METRICS_HPP
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -24,22 +25,21 @@
 #include <opentelemetry/sdk/metrics/view/meter_selector_factory.h>
 #include <opentelemetry/sdk/metrics/view/view_factory.h>
 #include "utilities/otelOptions.hpp"
-#include "httpServer/programOptions.hpp"
+#include "grpcServer/programOptions.hpp"
 
 namespace
 {
 
 bool metricsInitialized{false};
 
-/*
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     serverSuccessCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     clientErrorCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     earthscopeUnauthorizedCounter{nullptr};
-opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
-    earthscope204ResponsesCounter{nullptr};
+//opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+//    earthscope204ResponsesCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     serverErrorCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
@@ -50,13 +50,20 @@ opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     earthscopeRetriesCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
     rateLimitedCounter{nullptr};
+//opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+//    cache204HitCounter{nullptr};
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
-    cache204HitCounter{nullptr};
+    requestQueueCancelledCounter{nullptr};
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+    requestQueueExpiredCounter{nullptr};
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+    requestQueueSizeUpDownCounter{nullptr};
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObservableInstrument>
+    requestQueueInFlightUpDownCounter{nullptr};
 opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>
     routePerformanceHistogram{nullptr};
-*/
 
-const std::string HTTP_SERVER_HISTOGRAM_NAME{"seismic_data.earthscope.server.route.duration"};
+const std::string GRPC_SERVER_HISTOGRAM_NAME{"seismic_data.earthscope.server.rpc.duration"};
 
 
 void initializeRouteHistogram(
@@ -65,7 +72,7 @@ void initializeRouteHistogram(
     auto histogramInstrumentSelector
         = opentelemetry::sdk::metrics::InstrumentSelectorFactory::Create(
              opentelemetry::sdk::metrics::InstrumentType::kHistogram,
-             HTTP_SERVER_HISTOGRAM_NAME.c_str(), //"seismic_data.earthscope.server.route.duration",
+             GRPC_SERVER_HISTOGRAM_NAME.c_str(), //"seismic_data.earthscope.server.route.duration",
              "s");
     auto histogramMeterSelector
         = opentelemetry::sdk::metrics::MeterSelectorFactory::Create(
@@ -93,8 +100,8 @@ void initializeRouteHistogram(
     // instrument's name.
     auto histogramView
         = opentelemetry::sdk::metrics::ViewFactory::Create(
-             HTTP_SERVER_HISTOGRAM_NAME.c_str(), //"seismic_data.earthscope.server.route.duration",
-             "Time required to for a route to succcessfully complete.",
+             GRPC_SERVER_HISTOGRAM_NAME.c_str(), //"seismic_data.earthscope.server.route.duration",
+             "Time required to for an RPC to succcessfully complete.",
              opentelemetry::sdk::metrics::AggregationType::kHistogram,
              histogramAggregationConfig);
 
@@ -195,6 +202,63 @@ void initializeGRPC(
 }
 #endif
 
+using Int64Observer = opentelemetry::nostd::shared_ptr
+    <opentelemetry::metrics::ObserverResultT<int64_t>>;
+using UEarthscopeDataselectAmbassador::Metrics::MetricsSingleton;
+
+/// Observes one scalar getter on the singleton.
+template<auto Getter>
+void observe(opentelemetry::metrics::ObserverResult result, void *)
+{
+    if (!opentelemetry::nostd::holds_alternative<Int64Observer>(result))
+    {
+        return;
+    }
+    const auto &metrics = MetricsSingleton::getInstance();
+    opentelemetry::nostd::get<Int64Observer>(result)->Observe(
+        (metrics.*Getter)());
+}
+
+/// Observes a per-route counter map with a route attribute.
+template<auto Getter>
+void observeByRoute(opentelemetry::metrics::ObserverResult result, void *)
+{
+    if (!opentelemetry::nostd::holds_alternative<Int64Observer>(result))
+    {
+        return;
+    }
+    const auto &metrics = MetricsSingleton::getInstance();
+    auto observer = opentelemetry::nostd::get<Int64Observer>(result);
+    for (const auto &[route, count] : (metrics.*Getter)())
+    {
+        const std::map<std::string, std::string> attributes{{"route", route}};
+        observer->Observe(count, attributes);
+    }
+}
+
+
+auto makeInt64Counter( 
+    auto &meter, const char *name, const char *description,
+    const char *unit,
+    opentelemetry::metrics::ObservableCallbackPtr callback)
+{
+    auto counter = meter->CreateInt64ObservableCounter(name, description, unit);
+    counter->AddCallback(callback, nullptr);
+    return counter;
+}
+
+auto makeInt64UpDownCounter(
+    auto &meter, const char *name, const char *description,
+    const char *unit,
+    opentelemetry::metrics::ObservableCallbackPtr callback)
+{
+    auto counter
+        = meter->CreateInt64ObservableUpDownCounter(
+             name, description, unit);
+    counter->AddCallback(callback, nullptr);
+    return counter;
+}
+
 }
 
 namespace UEarthscopeDataselectAmbassador::Metrics
@@ -230,6 +294,146 @@ void cleanup()
     metricsInitialized = false;
 }
 
+void createMeters(const ::ProgramOptions &options)
+{
+    if (!options.exportMetrics){return;}
+
+    auto provider
+        = opentelemetry::metrics::Provider::GetMeterProvider();
+    if (provider == nullptr)
+    {
+        throw std::runtime_error("Provider is null");
+    }
+    auto meter = provider->GetMeter(options.applicationName, "1.2.0");
+    if (meter == nullptr){throw std::runtime_error("Meter is null");}
+
+    // 200 counts (all routes)
+    serverSuccessCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.responses.success",
+             "Number of successful RPCs",
+             "{rpc}", 
+             ::observeByRoute<&MetricsSingleton::getSuccessCounters>);
+
+    // Client errors counts
+    clientErrorCounter 
+       = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.responses.client_error",
+             "Number of failed RPCs due to client error",
+             "{rpc}",
+             ::observeByRoute<&MetricsSingleton::getClientErrorCounters>);
+
+    // Server errors
+    serverErrorCounter 
+       = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.responses.server_error",
+             "Number of failed RPCs due to server error",
+             "{rpc}",
+             ::observeByRoute<&MetricsSingleton::getServerErrorCounters>);
+
+    // Rate limited counts
+    rateLimitedCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.rate_limited_requests",
+             "Number of requests rejected by the rate limiter",
+             "{request}",
+             ::observe<&MetricsSingleton::getRateLimitedRequestsCount>);
+ 
+    // Request queue - cancelled
+    requestQueueCancelledCounter
+       = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.queue.cancelled",
+             "Number of queued requests that were cancelled",
+             "{request}",
+             ::observe<&MetricsSingleton::getNumberOfCancelledRequests>);
+
+    // Request queue - expired
+    requestQueueExpiredCounter
+       = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.grpc.server.queue.expired",
+             "Number of queued requests that have expire",
+             "{request}",
+             ::observe<&MetricsSingleton::getNumberOfExpiredRequests>);
+
+
+    requestQueueSizeUpDownCounter
+       = ::makeInt64UpDownCounter(
+             meter,
+             "seismic_data.earthscope.grpc.server.queue.size",
+             "Size of the request queue",
+             "{request}",
+             ::observe<&MetricsSingleton::getNumberOfQueuedRequests>);
+
+    requestQueueInFlightUpDownCounter
+       = ::makeInt64UpDownCounter(
+             meter,
+             "seismic_data.earthscope.grpc.server.queue.in_flight",
+             "Number of requests in queue that are in-flight",
+             "{request}",
+             ::observe<&MetricsSingleton::getNumberOfRequestsInFlight>);
+
+    auto routeHistogramMeter
+        = provider->GetMeter("route_duration_histogram", "1.2.0");
+    routePerformanceHistogram 
+        = routeHistogramMeter->CreateDoubleHistogram(
+            GRPC_SERVER_HISTOGRAM_NAME.c_str(),
+            "Time required for an RPC to succcessfully complete",
+            "s");
+    //----------------------------Earthscope Metrics--------------------------//
+
+    // Earthscope request counts
+    earthscopeRequestsCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.client.requests",
+             "Number of requests made to Earthscope",
+             "{request}",
+             ::observe<&MetricsSingleton::getEarthscopeRequestsCount>);
+
+    // Earthscope retries counts
+    earthscopeRetriesCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.client.retried_requests",
+             "Number of retried requests made to Earthscope",
+             "{request}",
+             ::observe<&MetricsSingleton::getEarthscopeRetriesCount>);
+
+    // Passed wrong creds to earthscope
+    earthscopeUnauthorizedCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.client.unauthorized",
+             "Number of requests rejected by Earthscope because of invalid credentials",
+             "{request}",
+             ::observe<&MetricsSingleton::getClientUnauthorizedCounts>);
+
+    // Data download
+    bytesDownloadedCounter
+        = ::makeInt64Counter(
+             meter,
+             "seismic_data.earthscope.client.downloaded",
+             "Amount of data downloaded from Earthscope's dataselect in bytes",
+             "By",
+             ::observe<&MetricsSingleton::getBytesDownloadedCount>);
+
+
+}
+
+void recordClientRequestDuration(const std::string &route,
+                                 const std::chrono::nanoseconds &duration)
+{
+    if (!metricsInitialized){return;}
+    auto durationSeconds = static_cast<double> (duration.count())*1.e-9;
+    std::map<std::string, std::string> histogramKey{ {"route", route} };
+    routePerformanceHistogram->Record(durationSeconds, histogramKey);
+}
 
 }
 #endif

@@ -1,5 +1,6 @@
 #ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_GRPC_DATA_SERVICE_OPTIONS_HPP
 #define UEARTHSCOPE_DATASELECT_AMBASSADOR_GRPC_DATA_SERVICE_OPTIONS_HPP
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,6 +42,13 @@ public:
     /// @note Access tokens can only be used by gRPC if the server
     ///       certificate is set.
     [[nodiscard]] std::optional<std::string> getAccessToken() const noexcept;
+
+    /// @brief Utility to set the route duration for this service.
+    void setRouteDurationCallback(const std::function<void (const std::string &, const std::chrono::nanoseconds &)> &callback); 
+    /// @result Utility that sets the route duration for this service.
+    /// @note By default it does nothing.
+    [[nodiscard]] std::function<void (const std::string &, const std::chrono::nanoseconds &)>
+        getRouteDurationCallback() const noexcept; 
 
     /// @brief Destructor
     ~DataServiceOptions();

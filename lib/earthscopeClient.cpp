@@ -124,6 +124,13 @@ public:
                         std::move(curlResponse->contentType),
                         static_cast<int> (curlResponse->status)
                     };
+                    if (response.status == 401 || response.status == 403)
+                    {
+                        metrics.incrementClientUnauthorizedCounter();
+                        SPDLOG_LOGGER_CRITICAL(mLogger,
+                           "Earthscope rejected our credentials ({})",
+                           response.status);
+                    }
                     metrics.incrementBytesDownloadedCounter(
                         response.payload.size());
                     return std::move(response);
@@ -212,6 +219,13 @@ public:
                         std::move(curlResponse->contentType),
                         static_cast<int> (curlResponse->status)
                     };
+                    if (response.status == 401 || response.status == 403)
+                    {   
+                        metrics.incrementClientUnauthorizedCounter();
+                        SPDLOG_LOGGER_CRITICAL(mLogger,
+                           "Earthscope rejected our credentials ({})",
+                           response.status);
+                    }   
                     metrics.incrementBytesDownloadedCounter(
                         response.payload.size());
                     return std::move(response);
