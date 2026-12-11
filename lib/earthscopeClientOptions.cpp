@@ -313,16 +313,6 @@ EarthscopeClientOptions::fromInitializationFile(
         FileMonitorOptions monitorOptions;
         monitorOptions.setFile(*reloadableAccessTokenFile);
         monitorOptions.setSetting("earthscope-access-token");
-/*
-        auto pollingIntervalMilliS
-            = static_cast<int> (monitorOptions.getPollingInterval().count());
-        pollingIntervalMilliS
-            = propertyTree.get<int>
-              (section + "accessTokenPollingIntervalInMilliSeconds",
-               pollingIntervalMilliS);
-        monitorOptions.setPollingInterval(
-            std::chrono::milliseconds {pollingIntervalMilliS});
-*/
         options.setAccessTokenFileMonitorOptions(monitorOptions);
     }
     else
