@@ -98,6 +98,8 @@ set(HEADER_FILES
     include/${PROJECT_NAME}/curlGlobal.hpp
     include/${PROJECT_NAME}/earthscopeClient.hpp
     include/${PROJECT_NAME}/earthscopeClientOptions.hpp
+    include/${PROJECT_NAME}/fileMonitor.hpp
+    include/${PROJECT_NAME}/fileMonitorOptions.hpp
     include/${PROJECT_NAME}/grpc/dataService.hpp
     include/${PROJECT_NAME}/grpc/dataServiceOptions.hpp
     include/${PROJECT_NAME}/grpc/requestIdentifierInterceptor.hpp
@@ -120,6 +122,8 @@ set(LIBRARY_SRC
     lib/curlGlobal.cpp
     lib/earthscopeClient.cpp
     lib/earthscopeClientOptions.cpp
+    lib/fileMonitor.cpp
+    lib/fileMonitorOptions.cpp
     lib/grpc/dataService.cpp
     lib/grpc/dataServiceOptions.cpp
     lib/grpc/requestIdentifierInterceptor.cpp
@@ -289,6 +293,7 @@ if (PROJECT_IS_TOP_LEVEL AND ${BUILD_TESTS})
        testing/bulkRequest.cpp
        testing/earthscopeClientOptions.cpp
        testing/earthscopeClient.cpp
+       testing/fileMonitor.cpp
        testing/grpc/dataService.cpp
        testing/grpc/requestIdentifierInterceptor.cpp
        testing/grpc/serverOptions.cpp

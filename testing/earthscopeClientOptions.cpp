@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/fileMonitorOptions.hpp"
 #include "temporaryDirectory.hpp"
 
 using namespace UEarthscopeDataselectAmbassador;
@@ -39,6 +40,9 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClientOptions",
              == int64_t {32}*1024*1024);
         REQUIRE_THROWS_AS(options.getAccessToken(), std::runtime_error);
         REQUIRE_THROWS_AS(options.getLegacyCredentials(), std::runtime_error);
+        REQUIRE_FALSE(options.hasAccessTokenFileMonitorOptions());
+        REQUIRE_THROWS_AS(options.getAccessTokenFileMonitorOptions(),
+                          std::runtime_error);
     }
 
     SECTION("Access token")
@@ -141,6 +145,56 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClientOptions",
         REQUIRE(moved.getAccessToken() == TOKEN);
         REQUIRE(moved.getGetRequestTimeOut() == std::chrono::seconds {4});
         REQUIRE(moved.getPostRequestTimeOut() == std::chrono::seconds {30});
+    }
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClientOptions - "
+          "access token file monitor", "[options]")
+{
+    const TemporaryDirectory directory;
+    const auto tokenFile = directory.write("token", TOKEN);
+    EarthscopeClientOptions options;
+
+    SECTION("File required")
+    {
+        const FileMonitorOptions noFile;
+        REQUIRE_THROWS_AS(options.setAccessTokenFileMonitorOptions(noFile),
+                          std::invalid_argument);
+        REQUIRE_FALSE(options.hasAccessTokenFileMonitorOptions());
+    }
+
+    SECTION("Setting name defaults when unset")
+    {
+        FileMonitorOptions monitor;
+        monitor.setFile(tokenFile);
+        options.setAccessTokenFileMonitorOptions(monitor);
+        REQUIRE(options.hasAccessTokenFileMonitorOptions());
+        const auto stored = options.getAccessTokenFileMonitorOptions();
+        REQUIRE(stored.getFile() == tokenFile);
+        REQUIRE(stored.getSetting() == "earthscope-access-token");
+    }
+
+    SECTION("Explicit setting name is kept")
+    {
+        FileMonitorOptions monitor;
+        monitor.setFile(tokenFile);
+        monitor.setSetting("myToken");
+        options.setAccessTokenFileMonitorOptions(monitor);
+        REQUIRE(options.getAccessTokenFileMonitorOptions().getSetting()
+             == "myToken");
+    }
+
+    SECTION("Copy and move carry it")
+    {
+        FileMonitorOptions monitor;
+        monitor.setFile(tokenFile);
+        options.setAccessTokenFileMonitorOptions(monitor);
+        const EarthscopeClientOptions copy{options};
+        REQUIRE(copy.hasAccessTokenFileMonitorOptions());
+        REQUIRE(copy.getAccessTokenFileMonitorOptions().getFile() == tokenFile);
+        const EarthscopeClientOptions moved{std::move(options)};
+        REQUIRE(moved.hasAccessTokenFileMonitorOptions());
+        REQUIRE(moved.getAccessTokenFileMonitorOptions().getFile() == tokenFile);
     }
 }
 
@@ -288,6 +342,47 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClientOptions - "
         const auto options
             = EarthscopeClientOptions::fromInitializationFile(ini);
         REQUIRE(options.getAccessToken() == TOKEN);
+    }
+
+    SECTION("Reloadable token file with defaults")
+    {
+        const auto tokenFile = directory.write("token", TOKEN + "\n");
+        const auto ini = directory.write("test.ini",
+            "[Earthscope]\n"
+            "reloadableAccessTokenFile = " + tokenFile.string() + "\n");
+        const auto options
+            = EarthscopeClientOptions::fromInitializationFile(ini);
+        REQUIRE(options.hasAccessTokenFileMonitorOptions());
+        const auto monitor = options.getAccessTokenFileMonitorOptions();
+        REQUIRE(monitor.getFile() == tokenFile);
+        REQUIRE(monitor.getSetting() == "earthscope-access-token");
+    }
+
+    SECTION("Reloadable token file must exist")
+    {
+        const auto ini = directory.write("test.ini",
+            "[Earthscope]\n"
+            "reloadableAccessTokenFile = "
+            + (directory.path() / "nope").string() + "\n");
+        REQUIRE_THROWS_AS(
+            EarthscopeClientOptions::fromInitializationFile(ini),
+            std::invalid_argument);
+    }
+
+    SECTION("Reloadable token file takes precedence")
+    {
+        const auto tokenFile = directory.write("token", TOKEN);
+        const auto ini = directory.write("test.ini",
+            "[Earthscope]\n"
+            "reloadableAccessTokenFile = " + tokenFile.string() + "\n"
+            "accessToken = " + TOKEN + "\n"
+            "user = " + USER + "\n"
+            "password = " + PASSWORD + "\n");
+        const auto options
+            = EarthscopeClientOptions::fromInitializationFile(ini);
+        REQUIRE(options.hasAccessTokenFileMonitorOptions());
+        REQUIRE_FALSE(options.hasAccessToken());
+        REQUIRE_FALSE(options.hasLegacyCredentials());
     }
 
     SECTION("Inline and file both set is an error")

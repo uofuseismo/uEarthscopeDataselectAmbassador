@@ -11,6 +11,7 @@
 #include <boost/property_tree/ptree_fwd.hpp>
 #include <boost/property_tree/ini_parser.hpp>
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/fileMonitorOptions.hpp"
 #include "secretFile.hpp"
 
 namespace
@@ -47,6 +48,7 @@ std::string sanitizeUserName(const std::string &nameIn)
 class EarthscopeClientOptions::EarthscopeClientOptionsImpl
 {
 public:
+    FileMonitorOptions mFileMonitorOptions;
     std::pair<std::string, std::string> mUserNameAndPassword;
     std::string mAccessToken;
     std::string mEndpoint{"https://service.earthscope.org/fdsnws/dataselect/1"};
@@ -66,6 +68,7 @@ public:
     {
         std::chrono::seconds {CONNECT_TIMEOUT_S}
     };
+    bool mHasFileMonitorOptions{false};
     bool mHasUserNameAndPassword{false}; 
 };
 
@@ -246,6 +249,37 @@ std::string EarthscopeClientOptions::getEndpoint() const
     return pImpl->mEndpoint;
 }
 
+/// File monitor options
+void EarthscopeClientOptions::setAccessTokenFileMonitorOptions(
+    const FileMonitorOptions &options)
+{
+    if (!options.hasFile())
+    {
+        throw std::invalid_argument("File to poll not set");
+    }
+    pImpl->mHasFileMonitorOptions = true;
+    pImpl->mFileMonitorOptions = options;
+    if (pImpl->mFileMonitorOptions.getSetting() == "undefined setting")
+    {
+        pImpl->mFileMonitorOptions.setSetting("earthscope-access-token");
+    }
+}
+
+FileMonitorOptions 
+EarthscopeClientOptions::getAccessTokenFileMonitorOptions() const
+{
+    if (!hasAccessTokenFileMonitorOptions())
+    {
+        throw std::runtime_error("Access token file monitor options not set");
+    }
+    return pImpl->mFileMonitorOptions;
+}
+
+bool EarthscopeClientOptions::hasAccessTokenFileMonitorOptions() const noexcept
+{
+    return pImpl->mHasFileMonitorOptions;
+}
+
 /// Destructor
 EarthscopeClientOptions::~EarthscopeClientOptions() = default;
 
@@ -270,33 +304,60 @@ EarthscopeClientOptions::fromInitializationFile(
     options.setEndpoint(
          propertyTree.get<std::string> (section + "endpoint",
                                         options.getEndpoint()));
-    // Prefer the token
-    auto accessToken
-         = ::resolveSecret(propertyTree,
-                           section + "accessToken",
-                           section + "accessTokenFile");
-    if (accessToken != std::nullopt)
+    // Prefer the file monitor
+    auto reloadableAccessTokenFile
+         = propertyTree.get_optional<std::string>
+           (section + "reloadableAccessTokenFile");
+    if (reloadableAccessTokenFile)
     {
-        options.setAccessToken(*accessToken);
+        FileMonitorOptions monitorOptions;
+        monitorOptions.setFile(*reloadableAccessTokenFile);
+        monitorOptions.setSetting("earthscope-access-token");
+/*
+        auto pollingIntervalMilliS
+            = static_cast<int> (monitorOptions.getPollingInterval().count());
+        pollingIntervalMilliS
+            = propertyTree.get<int>
+              (section + "accessTokenPollingIntervalInMilliSeconds",
+               pollingIntervalMilliS);
+        monitorOptions.setPollingInterval(
+            std::chrono::milliseconds {pollingIntervalMilliS});
+*/
+        options.setAccessTokenFileMonitorOptions(monitorOptions);
     }
-
-    // Try the old-school creds
-    if (!options.hasAccessToken())
+    else
     {
-        auto userName = ::resolveSecret(propertyTree,
-                           section + "user",
-                           section + "userFile");
-        auto password = ::resolveSecret(propertyTree,
-                           section + "password",
-                           section + "passwordFile");
-        if (userName != std::nullopt && password != std::nullopt)
+        // Prefer the token
+        auto accessToken
+             = ::resolveSecret(propertyTree,
+                               section + "accessToken",
+                               section + "accessTokenFile");
+        if (accessToken != std::nullopt)
         {
-            options.setLegacyCredentials(std::pair {*userName, *password});
+            options.setAccessToken(*accessToken);
+        }
+
+        // Try the old-school creds
+        if (!options.hasAccessToken())
+        {
+            auto userName = ::resolveSecret(propertyTree,
+                               section + "user",
+                               section + "userFile");
+            auto password = ::resolveSecret(propertyTree,
+                               section + "password",
+                               section + "passwordFile");
+            if (userName != std::nullopt && password != std::nullopt)
+            {
+                options.setLegacyCredentials(std::pair {*userName, *password});
+            }
         }
     }
-    if (!options.hasAccessToken() && !options.hasLegacyCredentials())
+    if (!options.hasAccessTokenFileMonitorOptions() &&
+        !options.hasAccessToken() &&
+        !options.hasLegacyCredentials())
     {
-        throw std::invalid_argument("Access token or basic creds required");
+        throw std::invalid_argument(
+           "Access token file monitor, access token, or basic creds required");
     }
 
     // Timeouts

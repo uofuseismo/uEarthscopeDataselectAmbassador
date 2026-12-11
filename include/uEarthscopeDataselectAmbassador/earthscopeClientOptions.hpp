@@ -8,6 +8,10 @@
 #include <utility>
 namespace UEarthscopeDataselectAmbassador
 {
+ class FileMonitorOptions;
+}
+namespace UEarthscopeDataselectAmbassador
+{
 /// @class EarthscopeClientOptions
 /// @brief Defines the options for cURL'ing Earthscope's dataselect API.
 /// @copyright Ben Baker (University of Utah) distributed under the
@@ -21,6 +25,19 @@ public:
     EarthscopeClientOptions(const EarthscopeClientOptions &options);
     /// @brief Move constructor.
     EarthscopeClientOptions(EarthscopeClientOptions &&options) noexcept;
+
+    /// @brief Sets the access token from a file so that another process
+    ///        can refresh it.
+    /// @throws std::invalid_argument if the file in the file monitor was
+    ///         not set.
+    /// @note This takes precedence over the username and password and
+    ///       access token.
+    void setAccessTokenFileMonitorOptions(const FileMonitorOptions &options);
+    /// @result The file monitor options.
+    /// @throws std::runtime_error if \c hasAccessTokenFileMonitorOptions().
+    [[nodiscard]] FileMonitorOptions getAccessTokenFileMonitorOptions() const;
+    /// @result True indicates the file monitor options were set.
+    [[nodiscard]] bool hasAccessTokenFileMonitorOptions() const noexcept;
 
     /// @brief Sets the access token.
     /// @throws std::invalid_argument if the token is empty.

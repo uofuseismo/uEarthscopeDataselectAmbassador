@@ -1,6 +1,7 @@
 #include <exception>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -15,6 +16,9 @@
 #include "uEarthscopeDataselectAmbassador/bulkRequest.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/fileMonitor.hpp"
+//NOLINTNEXTLINE(misc-include-cleaner)
+#include "uEarthscopeDataselectAmbassador/fileMonitorOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "uEarthscopeDataselectAmbassador/miniseed/packet.hpp"
@@ -54,37 +58,58 @@ public:
         mCURLFactory(mOptions, curlGlobal),
         mLogger(std::move(logger))
     {
-        if (!mOptions.hasAccessToken() &&
+        if (!mOptions.hasAccessTokenFileMonitorOptions() &&
+            !mOptions.hasAccessToken() &&
             !mOptions.hasLegacyCredentials())
         {
-            throw std::invalid_argument("Client needs a token or credentials");
+            throw std::invalid_argument(
+               "Client needs a token file monitor, token, or credentials");
         }
         if (mLogger == nullptr)
-        {   
+        {
             // NOLINTBEGIN(misc-include-cleaner)
             constexpr const char *loggerName{"EarthscopeConsole"};
             mLogger = spdlog::get(loggerName);
             if (mLogger == nullptr)
-            {   
+            {
                 mLogger = spdlog::stdout_color_mt(loggerName);
-            }   
+            }
             // NOLINTEND(misc-include-cleaner)
-        }   
+        }
         mEndpoint = mOptions.getEndpoint();
 #ifndef NDEBUG
         assert(mEndpoint.back() != '?');
 #endif
         if (mEndpoint.back() != '/'){mEndpoint.push_back('/');}
         // Figure out the auth mode
-        if (mOptions.hasAccessToken())
+        if (mOptions.hasAccessTokenFileMonitorOptions())
+        {
+            try
+            {
+                mFileMonitor
+                    = std::make_unique<FileMonitor>
+                      (mOptions.getAccessTokenFileMonitorOptions(), mLogger);
+                //mPollerThread = mFileMonitor->start();
+            }
+            catch (const std::exception &e)
+            {
+                SPDLOG_LOGGER_ERROR(
+                   mLogger,
+                   "Could not initialize access token file monitor because {}",
+                   e.what());
+                throw;
+            }
+            mEndpoint.append("query");
+        }
+        else if (mOptions.hasAccessToken())
         { 
             mEndpoint.append("query");
-            mUseToken = true;
+            //mUseToken = true;
         }
         else if (options.hasLegacyCredentials())
         {
             mEndpoint.append("queryauth");
-            mUseToken = false;
+            //mUseToken = false;
         }
         else
         {
@@ -92,6 +117,30 @@ public:
                "Must set either access token or legacy credentials");
         }
         mInitialized = true;   
+    }
+
+/*
+    ~EarthscopeClientImpl()
+    {
+        if (mFileMonitor == nullptr){return;}
+        mFileMonitor->stop();
+        try
+        {
+            if (mPollerThread.valid()){mPollerThread.get();}
+        }
+        catch (const std::exception &e)
+        {
+            SPDLOG_LOGGER_ERROR(mLogger, "Token poller had exited: {}",
+                                e.what());
+        }
+    }
+*/
+
+    [[nodiscard]] std::optional<std::string> bearerToken() const
+    {
+        if (mFileMonitor != nullptr){return mFileMonitor->get();}
+        if (mOptions.hasAccessToken()){return mOptions.getAccessToken();}
+        return std::nullopt;
     }
 
     /// GET Request
@@ -120,7 +169,7 @@ public:
         try
         {
             constexpr bool isGet{true};
-            curlHandle = mCURLFactory.create(mOptions, mUseToken, isGet);
+            curlHandle = mCURLFactory.create(mOptions, bearerToken(), isGet);
         }
         catch (const std::exception &e)
         {
@@ -130,7 +179,8 @@ public:
             return std::unexpected(Error::ServerError);
         }
         // Handle retries
-        constexpr int maximumAttempts{2};
+        int maximumAttempts{2};
+        bool reloadedToken{false};
         for (int attempt = 1; attempt <= maximumAttempts; ++attempt)
         {
             // GET request and classify the output
@@ -149,6 +199,19 @@ public:
                     };
                     if (response.status == 401 || response.status == 403)
                     {
+                        // Maybe sent a stale token
+                        if (!reloadedToken &&
+                            mFileMonitor != nullptr &&
+                            mFileMonitor->reload())
+                        {
+                            reloadedToken = true;
+                            maximumAttempts = maximumAttempts + 1;
+                            SPDLOG_LOGGER_WARN(mLogger,
+                               "Reloaded the access token after a {}; will retry",
+                               response.status);
+                            curlHandle->setBearerAuth(mFileMonitor->get());
+                            continue;
+                        }
                         metrics.incrementClientUnauthorizedCounter();
                         SPDLOG_LOGGER_CRITICAL(mLogger,
                            "Earthscope rejected our credentials ({})",
@@ -231,7 +294,7 @@ public:
         try
         {
             constexpr bool isGet{false};
-            curlHandle = mCURLFactory.create(mOptions, mUseToken, isGet);
+            curlHandle = mCURLFactory.create(mOptions, bearerToken(), isGet);
         }
         catch (const std::exception &e)
         {
@@ -241,7 +304,8 @@ public:
             return std::unexpected(Error::ServerError);
         }
         // Handle retries
-        constexpr int maximumAttempts{2};
+        int maximumAttempts{2};
+        bool reloadedToken{false};
         for (int attempt = 1; attempt <= maximumAttempts; ++attempt)
         {
             // POST request and classify the output
@@ -259,8 +323,22 @@ public:
                         std::move(curlResponse->contentType),
                         static_cast<int> (curlResponse->status)
                     };
+                    // Rejected
                     if (response.status == 401 || response.status == 403)
-                    {   
+                    {
+                        // Maybe sent a stale token
+                        if (!reloadedToken &&
+                            mFileMonitor != nullptr &&
+                            mFileMonitor->reload())
+                        {
+                            reloadedToken = true;
+                            maximumAttempts = maximumAttempts + 1;
+                            SPDLOG_LOGGER_WARN(mLogger,
+                               "Reloaded the access token after a {}; will retry",
+                               response.status);
+                            curlHandle->setBearerAuth(mFileMonitor->get());
+                            continue;
+                        }
                         metrics.incrementClientUnauthorizedCounter();
                         SPDLOG_LOGGER_CRITICAL(mLogger,
                            "Earthscope rejected our credentials ({})",
@@ -367,9 +445,12 @@ public:
     EarthscopeClientOptions mOptions;
     CURLFactory mCURLFactory;
     std::shared_ptr<spdlog::logger> mLogger{nullptr};
+    std::unique_ptr<FileMonitor> mFileMonitor{nullptr};
+    //std::future<void> mPollerThread;
     std::string mEndpoint;
     bool mInitialized{false};
-    bool mUseToken{true};
+    //bool mUseFileMonitorToken{false};
+    //bool mUseToken{true};
 };
 
 /// Constructor

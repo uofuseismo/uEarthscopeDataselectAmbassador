@@ -144,6 +144,14 @@ public:
         return mLastBody;
     }
 
+    /// @result The Authorization header of every completely read request,
+    ///         in arrival order (empty if absent).
+    [[nodiscard]] std::vector<std::string> authorizations() const
+    {
+        const std::scoped_lock lock{mMutex};
+        return mAuthorizations;
+    }
+
     /// @result True if at least n requests became active within the timeout.
     [[nodiscard]] bool waitForAbandoned(const int n,
                                         const std::chrono::milliseconds &timeOut
@@ -266,6 +274,8 @@ private:
         {
         std::unique_lock lock{mMutex};
         mLastBody = request.substr(headerEnd, bodyLength);
+        mAuthorizations.push_back(
+            headerValue(request.substr(0, headerEnd), "Authorization"));
         while (mHeld && !mStopping)
         {
             mCondition.wait_for(lock, std::chrono::milliseconds {20});
@@ -330,6 +340,7 @@ private:
     std::vector<std::jthread> mHandlers;
     std::string mBody;
     std::string mLastBody;
+    std::vector<std::string> mAuthorizations;
     std::atomic<int> mRequests{0};
     std::atomic<int> mActive{0};
     std::atomic<int> mPeakActive{0};

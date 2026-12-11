@@ -9,6 +9,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -16,10 +17,12 @@
 #include "uEarthscopeDataselectAmbassador/curlGlobal.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClient.hpp"
 #include "uEarthscopeDataselectAmbassador/earthscopeClientOptions.hpp"
+#include "uEarthscopeDataselectAmbassador/fileMonitorOptions.hpp"
 #include "uEarthscopeDataselectAmbassador/metricsSingleton.hpp"
 #include "uEarthscopeDataselectAmbassador/request.hpp"
 #include "fakeServer.hpp"
 #include "scriptedServer.hpp"
+#include "temporaryDirectory.hpp"
 
 using namespace UEarthscopeDataselectAmbassador;
 
@@ -422,4 +425,179 @@ TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - retries",
         REQUIRE(upstream.requests() == 2);
     }
     metrics.resetMetrics();
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - reloadable token",
+          "[client][token]")
+{
+    const auto good = readFile(std::filesystem::path {TESTING_DATA_DIRECTORY}
+                              /"uuThreeStations.mseed");
+    const Testing::TemporaryDirectory directory;
+    const auto tokenFile = directory.write("token", "first.jwt.token\n");
+    // What the external refresher does: write elsewhere, rename over
+    const auto refresh = [&](const std::string &token)
+    {
+        const auto temporary = directory.write("token.tmp", token + "\n");
+        std::filesystem::rename(temporary, tokenFile);
+    };
+    Testing::ScriptedServer upstream;
+    upstream.setResponse(200, good);
+    const CURLGlobal curlGlobal;
+    EarthscopeClientOptions options;
+    options.setEndpoint(upstream.endpoint());
+    options.setGetRequestTimeOut(std::chrono::seconds {2});
+    options.setPostRequestTimeOut(std::chrono::seconds {2});
+    FileMonitorOptions monitorOptions;
+    monitorOptions.setFile(tokenFile);
+    options.setAccessTokenFileMonitorOptions(monitorOptions);
+    const EarthscopeClient client{options, curlGlobal, nullptr};
+    auto &metrics = Metrics::MetricsSingleton::getInstance();
+    metrics.resetMetrics();
+    const bool isGet = GENERATE(true, false);
+    INFO((isGet ? "GET" : "POST"));
+    const auto fetch = [&]
+    {
+        return isGet ? client.get(makeRequest()) : client.post(makeBulkRequest());
+    };
+    using Tokens = std::vector<std::string>;
+
+    SECTION("The token is read at startup and sent to /query")
+    {
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(upstream.authorizations() == Tokens {"Bearer first.jwt.token"});
+    }
+
+    SECTION("A refresh is not seen until EarthScope rejects the old token")
+    {
+        // No poller: the old token keeps going out while it still works
+        refresh("second.jwt.token");
+        REQUIRE(fetch().has_value());
+        REQUIRE(upstream.authorizations() == Tokens {"Bearer first.jwt.token"});
+    }
+
+    SECTION("Rejected, reloaded, retried with the new token")
+    {
+        const auto status = GENERATE(401, 403);
+        INFO(status);
+        refresh("second.jwt.token");
+        upstream.enqueue(status, "expired");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(result->payload == good);
+        REQUIRE(upstream.authorizations()
+             == Tokens {"Bearer first.jwt.token", "Bearer second.jwt.token"});
+        // A routine expiry is not an alarm
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 0);
+        // The handle keeps the new token; the next request uses it at once
+        REQUIRE(fetch().has_value());
+        REQUIRE(upstream.authorizations().back() == "Bearer second.jwt.token");
+        REQUIRE(upstream.requests() == 3);
+    }
+
+    SECTION("Rejected with nothing new in the file is not retried")
+    {
+        upstream.setResponse(401, "expired");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 401);
+        REQUIRE(upstream.requests() == 1);
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 1);
+        REQUIRE(metrics.getEarthscopeRetriesCount() == 0);
+    }
+
+    SECTION("Rejected, reloaded, rejected again: only one reload")
+    {
+        upstream.setResponse(401, "expired");
+        refresh("second.jwt.token");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 401);
+        REQUIRE(upstream.authorizations()
+             == Tokens {"Bearer first.jwt.token", "Bearer second.jwt.token"});
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 1);
+    }
+
+    SECTION("The reload retry does not use up the transient retry")
+    {
+        refresh("second.jwt.token");
+        upstream.enqueue(401, "expired");
+        upstream.enqueue(503, "Busy");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(upstream.authorizations()
+             == Tokens {"Bearer first.jwt.token",
+                        "Bearer second.jwt.token",
+                        "Bearer second.jwt.token"});
+        REQUIRE(metrics.getEarthscopeRetriesCount() == 2);
+    }
+
+    SECTION("A transient retry then a rejection still gets the reload")
+    {
+        refresh("second.jwt.token");
+        upstream.enqueue(503, "Busy");
+        upstream.enqueue(401, "expired");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 200);
+        REQUIRE(upstream.requests() == 3);
+        REQUIRE(upstream.authorizations().back() == "Bearer second.jwt.token");
+    }
+
+    SECTION("A token file can't buy extra transient retries")
+    {
+        upstream.enqueue(503, "Busy");
+        upstream.enqueue(503, "Still busy");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 503);
+        REQUIRE(upstream.requests() == 2);
+    }
+
+    SECTION("A vanished token file keeps the old token and is not retried")
+    {
+        std::filesystem::remove(tokenFile);
+        upstream.setResponse(401, "expired");
+        const auto result = fetch();
+        REQUIRE(result.has_value());
+        REQUIRE(result->status == 401);
+        REQUIRE(upstream.requests() == 1);
+        REQUIRE(metrics.getClientUnauthorizedCounts() == 1);
+    }
+    metrics.resetMetrics();
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - static token "
+          "is never reloaded", "[client][token]")
+{
+    Testing::ScriptedServer upstream;
+    upstream.setResponse(401, "expired");
+    const CURLGlobal curlGlobal;
+    auto options = makeOptions();
+    options.setEndpoint(upstream.endpoint());
+    options.setAccessToken("fake.jwt.token");
+    const EarthscopeClient client{options, curlGlobal, nullptr};
+    const bool isGet = GENERATE(true, false);
+    const auto result = isGet ? client.get(makeRequest())
+                              : client.post(makeBulkRequest());
+    REQUIRE(result.has_value());
+    REQUIRE(result->status == 401);
+    REQUIRE(upstream.requests() == 1);
+}
+
+TEST_CASE("UEarthscopeDataselectAmbassador::EarthscopeClient - token file "
+          "must be readable at startup", "[client][token]")
+{
+    const Testing::TemporaryDirectory directory;
+    const auto tokenFile = directory.write("token", "first.jwt.token");
+    const CURLGlobal curlGlobal;
+    EarthscopeClientOptions options;
+    FileMonitorOptions monitorOptions;
+    monitorOptions.setFile(tokenFile);
+    options.setAccessTokenFileMonitorOptions(monitorOptions);
+    std::filesystem::remove(tokenFile);
+    REQUIRE_THROWS(EarthscopeClient{options, curlGlobal, nullptr});
 }

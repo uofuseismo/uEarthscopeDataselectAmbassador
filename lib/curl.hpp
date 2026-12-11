@@ -375,6 +375,41 @@ public:
 
     [[nodiscard]] std::unique_ptr<CURLHandle>
         create(const EarthscopeClientOptions &options,
+               const std::optional<std::string> &token,
+               const bool isGet) const
+    {   
+        auto handle = std::make_unique<CURLHandle>(CURLHandle::Key{});
+        handle->setConnectTimeOut(options.getConnectTimeOut());
+        if (isGet)
+        {
+            handle->setRequestTimeOut(options.getGetRequestTimeOut());
+        }
+        else
+        {
+            handle->setRequestTimeOut(options.getPostRequestTimeOut());
+        }
+        handle->setMaximumResponseSizeInBytes(
+            options.getMaximumResponseSizeInBytes());
+        // While developing it was observed about one in 7'ish requests
+        // stalled.  These options help speed up how fast we can get a
+        // TIMEDOUT problem back to our client. 
+        constexpr int lowSpeedLimit{1};
+        constexpr int lowSpeedTime{5};
+        handle->setLowSpeedLimit(lowSpeedLimit);
+        handle->setLowSpeedTime(lowSpeedTime);
+        if (token != std::nullopt)
+        {
+            handle->setBearerAuth(*token);
+        }
+        else
+        {
+            handle->setDigestAuth(options.getLegacyCredentials());
+        }
+        return handle;
+    }
+
+    [[nodiscard]] std::unique_ptr<CURLHandle>
+        create(const EarthscopeClientOptions &options,
                const bool useToken,
                const bool isGet) const
     {
