@@ -7,7 +7,7 @@ class aqmsDutyReviewBackendConan(ConanFile):
    #version = "0.0.1"
    license = "MIT"
    description = "Ambassador for Earthscope's dataselect tool."
-   url = "https://github.com/uofuseismo/uEArthscopeDataselectAmbassdor"
+   url = "https://github.com/uofuseismo/uEarthscopeDataselectAmbassdor"
    settings = "os", "compiler", "build_type", "arch"
    options = {"build_tests" : [True, False],
               "with_conan" : [True, False]}
