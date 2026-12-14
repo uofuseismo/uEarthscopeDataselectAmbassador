@@ -1,5 +1,5 @@
-#ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_REVIEW_BACKEND_HPP
-#define UEARTHSCOPE_DATASELECT_AMBASSADOR_REVIEW_BACKEND_HPP
+#ifndef UEARTHSCOPE_DATASELECT_AMBASSADOR_VERSION_HPP
+#define UEARTHSCOPE_DATASELECT_AMBASSADOR_VERSION_HPP
 #include <string>
 #define uEarthscopeDataselectAmbassador_MAJOR  @uEarthscopeDataselectAmbassador_VERSION_MAJOR@
 #define uEarthscopeDataselectAmbassador_MINOR  @uEarthscopeDataselectAmbassador_VERSION_MINOR@
